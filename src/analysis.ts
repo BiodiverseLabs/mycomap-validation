@@ -54,6 +54,12 @@ export interface AnalysisPorts {
   sourceRank(sourceSpeciesName: string | null, providedRank: string | null | undefined): Promise<string | null>;
   /** The family a name belongs to, and where that answer came from. */
   family(name: string, expectedRank?: string): Promise<FamilyResolution>;
+  /**
+   * The contaminant list for this run (contaminantGenera.ts): the names whose
+   * appearance in a top NCBI hit's title marks the sequence a contaminant.
+   * Without it the analysis uses the list the engine ships.
+   */
+  contaminantNames?(): Promise<string[]>;
   /** Keeps a result part-way (the chimera exits do this themselves). */
   saveInterimResult(sequenceId: string, result: AnalysisResult): Promise<unknown>;
   /** Where the analysis reports what it is doing; the server hands in its console. */
@@ -527,6 +533,10 @@ async function runAnalysisSteps(
   const top10Ncbi = ncbiResult.hits.slice(0, 10);
   const contaminantHits: { hitDef: string; genus: string }[] = [];
 
+  const contaminantNames: readonly string[] = isEdnaSequence
+    ? CONTAMINANT_GENERA
+    : ports.contaminantNames ? await ports.contaminantNames() : CONTAMINANT_GENERA;
+
   if (!isEdnaSequence) {
     addStep({
       step: "Contaminant Check",
@@ -536,7 +546,7 @@ async function runAnalysisSteps(
 
     for (const hit of top10Ncbi) {
       const hitDef = hit.def;
-      for (const contaminantGenus of CONTAMINANT_GENERA) {
+      for (const contaminantGenus of contaminantNames) {
         const isMatch = contaminantGenus === "Candida"
           ? hitDef.includes(contaminantGenus)
           : hitDef.toLowerCase().includes(contaminantGenus.toLowerCase());
@@ -650,7 +660,7 @@ async function runAnalysisSteps(
       status: "pass",
       message: "No contaminant genera found in top 10 NCBI hits",
       details: [
-        `Checked ${top10Ncbi.length} NCBI hits against: ${CONTAMINANT_GENERA.join(", ")}`,
+        `Checked ${top10Ncbi.length} NCBI hits against: ${contaminantNames.join(", ")}`,
         "Contaminant check passed - analysis continues",
       ],
     };

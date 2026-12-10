@@ -43,6 +43,7 @@ test("each record shows its decision as a badge, its species in italics, and the
   assert.match(html, /Records <span class="muted">1 validated, 1 held, 1 rejected<\/span>/);
   assert.match(html, /MycoMap database 2026-11-20 · GenBank not searched · BLAST\+ 2\.17\.0 · 2026-11-20 16:25 UTC/);
   assert.match(html, /data-file="records\.csv"/);
+  assert.match(resultsHtml("r", results({ contaminantList: { flow: "macrofungi", version: "db-4" } })), /GenBank not searched · contaminant list macrofungi db-4 · BLAST\+ 2\.17\.0/, "a run made with a list says which");
 });
 
 test("a sequence's row gives its DNA name, confidence, flags and best hit; with no name it says so", () => {
@@ -72,6 +73,7 @@ test("a sequence's detail marks each step as the rules ended it, and lists its h
 
 test("the side panels: the databases, a folder not set up, the past runs, and a run in progress or stopped", () => {
   assert.match(statusHtml({ engineVersion: "2.0.0", data: { ok: true, mycomap: "2026-11-20", ncbi: null, blast: "installed by init" } }), /GenBank fungal ITS<\/dt><dd>not downloaded/);
+  assert.match(statusHtml({ engineVersion: "2.0.0", data: { ok: true, mycomap: "2026-11-20", ncbi: null, blast: "on the PATH", contaminants: "db-3 (built into this release)" } }), /Contaminant list<\/dt><dd>db-3 \(built into this release\)/);
   assert.match(statusHtml({ engineVersion: "2.0.0", data: { ok: false, problem: "Missing <x>. Or run: mycomap-validation init" } }), /Not set up yet\.<\/strong> Missing &lt;x&gt;\. Or run: mycomap-validation init/);
   assert.match(runsListHtml([], null), /No runs yet/);
   const list = runsListHtml([{ id: "2026-11-20_162446_p", ranAt: "2026-11-20T16:25:00Z", fasta: "p.fasta", sequences: 1, records: { validate: 2 } }], "2026-11-20_162446_p");

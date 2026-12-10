@@ -36,6 +36,7 @@ import { findDataFiles, mycomapVersionOf } from "../dataFolder";
 import { EXPORT_FILES, exportRun, REPORT_FILE, type ExportFormat } from "../export";
 import { InputError } from "../fasta";
 import { ncbiAccess, type NcbiAccess } from "../ncbiRefresh";
+import { chooseContaminantList } from "../contaminantList";
 import { engineVersion, runValidation, type RunOptions, type RunOutput } from "../run";
 import { VisionSettingError, visionSettings, type VisionSettings } from "../vision";
 import { contributeSettings, DEFAULT_MYCOMAP_URL, loadRun, planContribution, previewLines, readContributionFile, sendRun, statusOfRun, withdrawRun, type ContributeSettings } from "../contribute";
@@ -176,7 +177,7 @@ export function listRuns(runsFolder: string): Array<{ id: string; ranAt: string 
 }
 
 /** What the data folder holds, or what is missing, in words. */
-export function dataStatus(data: string): { ok: boolean; problem?: string; mycomap?: string | null; ncbi?: string | null; blast?: string } {
+export function dataStatus(data: string): { ok: boolean; problem?: string; mycomap?: string | null; ncbi?: string | null; blast?: string; contaminants?: string } {
   try {
     const files = findDataFiles(data, { ncbi: true });
     return {
@@ -184,11 +185,18 @@ export function dataStatus(data: string): { ok: boolean; problem?: string; mycom
       mycomap: mycomapVersionOf(files),
       ncbi: files.ncbiDbs ? files.ncbiVersion ?? "downloaded" : null,
       blast: installedBlastFolder(data) ? "installed by init" : "on the PATH",
+      contaminants: contaminantListStatus(files.contaminantList),
     };
   } catch (error) {
     if (error instanceof InputError) return { ok: false, problem: `${error.message} Or run: mycomap-validation init` };
     throw error;
   }
+}
+
+/** "macrofungi db-3 (downloaded by init)", or the built-in copy's version when init has downloaded none. */
+function contaminantListStatus(downloaded: string | null): string {
+  const list = chooseContaminantList(downloaded, null);
+  return `${list.flow} ${list.version} (${list.source})`;
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown, type = "application/json; charset=utf-8"): void {

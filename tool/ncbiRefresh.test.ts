@@ -415,11 +415,11 @@ test("run --refresh-ncbi sends only the sequences the weekly database does not a
     assert.deepEqual(live.keptWeekly, []);
 
     const csv = fs.readFileSync(output.files.csv, "utf8").split("\r\n");
-    assert.match(csv[1], /^known,.*,2026-11-15$/);
-    assert.match(csv[2], /^far,.*,NCBI: live 2026-11-20$/);
-    assert.match(csv[3], /^unknown,.*,NCBI: live 2026-11-20$/);
+    assert.match(csv[1], /^known,.*,2026-11-15,macrofungi db-\d+$/);
+    assert.match(csv[2], /^far,.*,NCBI: live 2026-11-20,macrofungi db-\d+$/);
+    assert.match(csv[3], /^unknown,.*,NCBI: live 2026-11-20,macrofungi db-\d+$/);
     const records = fs.readFileSync(output.files.recordsCsv, "utf8").split("\r\n");
-    assert.match(records[2], /^far,.*,NCBI: live 2026-11-20$/);
+    assert.match(records[2], /^far,.*,NCBI: live 2026-11-20,macrofungi db-\d+$/);
     const json = JSON.parse(fs.readFileSync(output.files.json, "utf8"));
     assert.equal(json.databases.ncbi.live.label, "NCBI: live");
     assert.deepEqual(fs.readdirSync(output.files.ncbiLive!).sort(), ["2_far.xml", "3_unknown.xml"], "NCBI's own answers are kept");
@@ -445,7 +445,7 @@ test("run --refresh-ncbi: a sequence NCBI does not answer keeps its weekly hits 
     assert.equal(far.ncbiLive, undefined);
     assert.equal(far.ncbiHits?.[0].accession, "KX2.1");
     assert.deepEqual(output.stamp.databases.ncbi!.live!.keptWeekly.map((k) => k.id), ["far", "unknown"]);
-    assert.match(fs.readFileSync(output.files.csv, "utf8").split("\r\n")[2], /,2026-11-15$/);
+    assert.match(fs.readFileSync(output.files.csv, "utf8").split("\r\n")[2], /,2026-11-15,macrofungi db-\d+$/);
     assert.equal(output.files.ncbiLive, undefined);
   } finally {
     await ncbi.close();
@@ -463,7 +463,7 @@ test("without --refresh-ncbi nothing is sent to NCBI, even with an NCBI key set 
     const output = await runValidation({ fasta, data, out: path.join(dir, "out"), threads: 1, ncbi: true, run, ncbiService: ncbi.service });
     assert.equal(ncbi.calls.length, 0);
     assert.equal(output.stamp.databases.ncbi!.live, undefined);
-    assert.match(fs.readFileSync(output.files.csv, "utf8").split("\r\n")[2], /,2026-11-15$/);
+    assert.match(fs.readFileSync(output.files.csv, "utf8").split("\r\n")[2], /,2026-11-15,macrofungi db-\d+$/);
 
     assert.equal(parseArgs(["run", "q.fasta"]).refreshNcbi, undefined, "the key in the environment is not an opt-in");
     assert.equal(parseArgs(["run", "q.fasta", "--refresh-ncbi"]).refreshNcbi, true);

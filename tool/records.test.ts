@@ -95,10 +95,10 @@ test("below 70% confidence, or with no read at 3 reads in consensus, the record 
 test("records.csv gives one row per record with the decision and reason, and the terminal line says the same", async () => {
   const records = await decideRecords([seq("a", "inat:1", "Russula"), seq("b", "inat:1", "Russula"), seq("c", null, "Amanita")] as never,
     { a: named("Russula emetica", 92), b: named("Russula emetica", 81), c: named("Russula emetica", 95) }, FAMILIES);
-  const stamp = { engineVersion: "2.0.0-beta.11", databases: { mycomap: { version: "2026-11-21" }, ncbi: null } } as never;
+  const stamp = { engineVersion: "2.0.0-beta.11", databases: { mycomap: { version: "2026-11-21" }, ncbi: null }, contaminantList: { flow: "macrofungi", version: "db-3" } } as never;
   const lines = recordsCsv(records, stamp).split("\r\n");
-  assert.equal(lines[0], "record,sequences,record_name,decision,species,selected_sequence,agreeing_sequences,second_source,reason,new_name,set_aside,vision,vision_top,vision_model,vision_answers_version,validation_version,mycomap_database,ncbi_database");
-  assert.equal(lines[1], "inat:1,a; b,Russula,validate,Russula emetica,a,a; b,the observer's identification (Russula) is in Russula,\"Validated as Russula emetica, carried by a; second source: the observer's identification (Russula) is in Russula.\",,,not asked: no Vision key was given,,,,2.0.0-beta.11,2026-11-21,not searched");
+  assert.equal(lines[0], "record,sequences,record_name,decision,species,selected_sequence,agreeing_sequences,second_source,reason,new_name,set_aside,vision,vision_top,vision_model,vision_answers_version,validation_version,mycomap_database,ncbi_database,contaminant_list");
+  assert.equal(lines[1], "inat:1,a; b,Russula,validate,Russula emetica,a,a; b,the observer's identification (Russula) is in Russula,\"Validated as Russula emetica, carried by a; second source: the observer's identification (Russula) is in Russula.\",,,not asked: no Vision key was given,,,,2.0.0-beta.11,2026-11-21,not searched,macrofungi db-3");
   assert.match(lines[2], /^c,c,Amanita,held,,,,,"No second source/);
   assert.equal(recordLine(records[0]), "  inat:1 (a, b): VALIDATED as Russula emetica");
   assert.match(recordLine(records[1]), /^  c: HELD for a person - No second source for the DNA's Russula emetica/);

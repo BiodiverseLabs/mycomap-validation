@@ -11,8 +11,8 @@ authors:
 # Zenodo gives each release its own DOI once it is archived, so the code's DOI
 # cannot be written into the release it names: it is added here in the next
 # release after 2.0.0.
-version: "2.0.0"
-date-released: "2026-11-24"
+version: "2.1.0"
+date-released: "2026-12-10"
 license: MIT
 url: "https://mycomap.org"
 repository-code: "https://github.com/BiodiverseLabs/mycomap-validation"

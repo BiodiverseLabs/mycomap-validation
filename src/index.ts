@@ -10,6 +10,7 @@ export * from "./analysisCase";
 export * from "./analysisRules";
 export * from "./caseReplay";
 export * from "./contaminantGenera";
+export * from "./contaminantListFile";
 export * from "./contaminantLikelyName";
 export * from "./curationRules";
 export * from "./genbankLikelyName";

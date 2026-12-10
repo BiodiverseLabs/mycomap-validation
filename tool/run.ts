@@ -12,7 +12,8 @@
 //      reject or hold for a person, with the reason;
 //   6. writes results.csv (one row per sequence), records.csv (one row per
 //      record) and results.json (everything, with the steps), stamped with the
-//      engine version and database dates, and keeps sequences.fasta: the
+//      engine version, database dates and contaminant list version
+//      (contaminantList.ts), and keeps sequences.fasta: the
 //      sequences as the tool read and cleaned them (contribute sends them).
 //
 // A read the analysis leaves for a new name, on a record nothing validated,
@@ -27,6 +28,7 @@ import { genbankFamilyWarning } from "../src/genbankLikelyName";
 import { blastnArgs, databaseSearch, findBlastn, HITS_PER_SEQUENCE, readBlastTable, runProgram, searchWithBlastn, type ParsedBlastResult } from "./blast";
 import { installedBlastFolder } from "./blastPlus";
 import { bundled } from "./bundled";
+import { chooseContaminantList, contaminantListLabel, type ContaminantListStamp } from "./contaminantList";
 import { findDataFiles, mycomapVersionOf, type DataFiles } from "./dataFolder";
 import { InputError, readFasta, readRecordsSheet, withRecords, type QuerySequence } from "./fasta";
 import { keepInputs, type InputFiles } from "./inputs";
@@ -93,6 +95,8 @@ export interface RunOptions {
   /** Search GenBank's fungal ITS too, when it has been downloaded. */
   ncbi: boolean;
   blastFolder?: string | null;
+  /** A contaminant list file to use instead of the one init downloaded (--contaminant-list). */
+  contaminantList?: string | null;
   /** Progress lines for the terminal. */
   say?: (line: string) => void;
   /** Test seam: how blastn is started. */
@@ -177,6 +181,8 @@ export interface RunStamp {
     mycomap: { version: string | null; namesTable: string; rows: number };
     ncbi: { version: string | null; databases: string[]; live?: NcbiLiveStamp } | null;
   };
+  /** The contaminant list the rules checked hits against. Absent before 2.1.0. */
+  contaminantList?: ContaminantListStamp;
   settings: { hitsPerSequence: number; threads: number };
   /** Null: MycoMap Vision was not asked (no key). */
   vision?: RunVisionStamp | null;
@@ -219,6 +225,7 @@ export async function runValidation(opts: RunOptions): Promise<RunOutput> {
   const sheet = opts.records ? readRecordsSheet(readText(opts.records), path.basename(opts.records)) : null;
   const sequences = withRecords(readFasta(readText(opts.fasta), path.basename(opts.fasta)), sheet, opts.records ? path.basename(opts.records) : undefined);
   const data: DataFiles = findDataFiles(opts.data, { ncbi: opts.ncbi });
+  const contaminantList = chooseContaminantList(data.contaminantList, opts.contaminantList ?? null);
   // The BLAST+ init installed, unless another is named; else the one on the PATH.
   const installedBlast = installedBlastFolder(data.folder);
   const blastSource: RunStamp["blastSource"] = opts.blastFolder ? "named with --blast" : installedBlast ? "installed by init" : "on the PATH";
@@ -229,6 +236,9 @@ export async function runValidation(opts: RunOptions): Promise<RunOutput> {
       ? `--refresh-ncbi asks NCBI about the sequences GenBank's weekly fungal ITS database does not answer, and that database is not in ${data.folder}. Download it first: mycomap-validation init`
       : "--refresh-ncbi asks NCBI about the sequences GenBank's weekly fungal ITS database does not answer, so it cannot go with --no-ncbi.");
   }
+  say(contaminantList.source === "built into this release"
+    ? `Contaminant list ${contaminantListLabel(contaminantList)}, the copy built into this release: ${data.folder} has none downloaded. Run mycomap-validation init to get mycomap.org's newest.`
+    : `Contaminant list ${contaminantListLabel(contaminantList)} (${contaminantList.source}).`);
   if (opts.ncbi && !data.ncbiDbs) say(`GenBank's fungal ITS database is not in ${data.folder}, so only MycoMap's sequences are searched. Download it from the Data Downloads page to add GenBank.`);
 
   fs.mkdirSync(opts.out, { recursive: true });
@@ -296,7 +306,7 @@ ${s.bases}
   const outcomes: SequenceOutcome[] = [];
   for (const [i, s] of sequences.entries()) {
     say(`Analysing ${i + 1} of ${sequences.length}: ${s.id}`);
-    const outcome = await analyseOne(s, mycomap.get(s.id)!, ncbi?.get(s.id) ?? null, names.records, names.families, isOnlySequence(s, sequences));
+    const outcome = await analyseOne(s, mycomap.get(s.id)!, ncbi?.get(s.id) ?? null, names.records, names.families, isOnlySequence(s, sequences), contaminantList.names);
     const fromNcbi = liveBySequence.get(s.id);
     outcomes.push(fromNcbi ? { ...outcome, ncbiLive: fromNcbi } : outcome);
   }
@@ -316,6 +326,7 @@ ${s.bases}
       mycomap: { version: mycomapVersion, namesTable: path.basename(data.namesTable), rows: names.rows },
       ncbi: data.ncbiDbs ? { version: data.ncbiVersion, databases: data.ncbiDbs.map((d) => path.basename(d)), ...(live ? { live } : {}) } : null,
     },
+    contaminantList,
     settings: { hitsPerSequence: HITS_PER_SEQUENCE, threads: opts.threads },
     vision,
   };
@@ -393,8 +404,9 @@ export async function analyseOne(
   records: ReadonlyMap<string, SequenceRecord>,
   families: ReadonlyMap<string, string>,
   onlySequenceForRecord = true,
+  contaminantNames?: readonly string[],
 ): Promise<SequenceOutcome> {
-  const ports = localPorts({ mycomap, ncbi, records, families });
+  const ports = localPorts({ mycomap, ncbi, records, families, contaminantNames });
   const result = await runDeterministicAnalysis(ports, engineSequenceId(s.id, records), "local:ncbi", "local:mycomap", s.recordName, s.readCount, null, onlySequenceForRecord);
   return {
     id: s.id,
@@ -415,7 +427,7 @@ export const RESULT_COLUMNS = [
   "sequence", "record_name", "reads", "length", "dna_name", "confidence", "flags", "likely_name", "genbank_likely_name", "warning",
   "new_name",
   "mycomap_hits", "best_mycomap_hit", "best_mycomap_adjusted_identity", "ncbi_hits", "best_ncbi_hit", "best_ncbi_identity",
-  "validation_version", "mycomap_database", "ncbi_database",
+  "validation_version", "mycomap_database", "ncbi_database", "contaminant_list",
 ] as const;
 
 export function flagsOf(result: AnalysisResult): string[] {
@@ -446,7 +458,7 @@ export function resultsCsvRow(o: SequenceOutcome, stamp: RunStamp): unknown[] {
     newNameOf(o),
     o.mycomapHitCount, best?.name ?? null, best?.adjustedIdentity ?? null,
     o.ncbiHitCount, bestNcbi?.name ?? null, bestNcbi?.identity ?? null,
-    stamp.engineVersion, stamp.databases.mycomap.version, ncbiDatabaseLabel(stamp, [o.id]),
+    stamp.engineVersion, stamp.databases.mycomap.version, ncbiDatabaseLabel(stamp, [o.id]), contaminantListLabel(stamp.contaminantList),
   ];
 }
 
@@ -472,7 +484,7 @@ export const RECORD_COLUMNS = [
   "record", "sequences", "record_name", "decision", "species", "selected_sequence", "agreeing_sequences", "second_source", "reason",
   "new_name",
   "set_aside", "vision", "vision_top", "vision_model", "vision_answers_version",
-  "validation_version", "mycomap_database", "ncbi_database",
+  "validation_version", "mycomap_database", "ncbi_database", "contaminant_list",
 ] as const;
 
 /** What Vision made of a record, for records.csv: "answered (by observation number)", or why not. */
@@ -487,7 +499,7 @@ export function recordsCsv(records: RunRecord[], stamp: RunStamp): string {
     r.record, r.sequenceIds.join("; "), r.observerName, r.decision, r.species, r.selectedSequenceId, r.agreeingSequenceIds.join("; "), r.secondSource, r.reason,
     r.newName ?? null,
     r.setAsideSequenceIds.join("; "), visionCell(r), r.vision.top, r.vision.model, r.vision.answersVersion,
-    stamp.engineVersion, stamp.databases.mycomap.version, ncbiDatabaseLabel(stamp, r.sequenceIds),
+    stamp.engineVersion, stamp.databases.mycomap.version, ncbiDatabaseLabel(stamp, r.sequenceIds), contaminantListLabel(stamp.contaminantList),
   ]);
   return [RECORD_COLUMNS, ...rows].map((row) => row.map(csvField).join(",")).join("\r\n") + "\r\n";
 }

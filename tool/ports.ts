@@ -51,6 +51,8 @@ export interface LocalEvidence {
   ncbi: ParsedBlastResult | null;
   records: ReadonlyMap<string, SequenceRecord>;
   families: ReadonlyMap<string, string>;
+  /** The names the rules treat as contaminants (contaminantList.ts); the engine's own list when left out. */
+  contaminantNames?: readonly string[];
   /** Where the analysis's working notes go; nothing by default. */
   log?: (line: string) => void;
 }
@@ -80,6 +82,7 @@ export function localPorts(evidence: LocalEvidence): AnalysisPorts {
     sourceRank: async (name, provided) => rankOfName(name, provided),
     family: async (name) => familyAnswer(name, evidence.families),
     saveInterimResult: async () => undefined,
+    ...(evidence.contaminantNames ? { contaminantNames: async () => [...evidence.contaminantNames!] } : {}),
     logger: {
       log: (...args) => note(args.map(String).join(" ")),
       warn: (...args) => note(args.map(String).join(" ")),

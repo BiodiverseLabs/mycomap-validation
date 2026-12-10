@@ -61,6 +61,8 @@ export function portsFromCase(calls: AnalysisCaseCalls, logger: ReplayLogger = s
     genbankMetadata: async (accessions) => answer("genbankMetadata", accessions),
     sourceRank: async (sourceSpeciesName, providedRank) => answer("sourceRank", [sourceSpeciesName, providedRank ?? null]),
     family: async (name, expectedRank) => answer("family", [name, expectedRank ?? null]),
+    // A case recorded before the list was handed in has no answer here: the run then uses the engine's own list, as it did.
+    ...(answers.has("contaminantNames") ? { contaminantNames: async () => answer<string[]>("contaminantNames", []) } : {}),
     // A replay keeps nothing.
     saveInterimResult: async () => undefined,
     logger,

@@ -34,9 +34,13 @@ import { installPs1, installSh } from "./installers";
 import { COMMAND_NAMES, downloadName } from "./launchers";
 import { downloadPlatform } from "./nodeRuntime";
 import { startStandIn } from "./standIn";
+import { contaminantListFileName, contaminantListFileText, readContaminantListFile } from "../../src/contaminantListFile";
+import { BUILT_IN_CONTAMINANT_LIST } from "../contaminantListBuiltIn";
 
 export const MYCOMAP_VERSION = "2026-11-21";
 export const NCBI_VERSION = "2026-11-16";
+/** The contaminant list the stand-in offers: a version no release builds in, so the run shows it used the downloaded one. */
+export const CONTAMINANT_LIST_VERSION = "db-9999";
 
 /** A made-up ITS-length sequence, the same every run. */
 export function bases(seed: number, length = 560): string {
@@ -83,6 +87,8 @@ export function resultProblems(json: any, version: string): string[] {
   expect(/2\.17\.0/.test(String(json?.blast)), `BLAST+ is ${json?.blast}, not 2.17.0`);
   expect(json?.databases?.mycomap?.version === MYCOMAP_VERSION, `MycoMap's database is ${json?.databases?.mycomap?.version}, not ${MYCOMAP_VERSION}`);
   expect(json?.databases?.ncbi?.version === NCBI_VERSION, `GenBank's database is ${json?.databases?.ncbi?.version ?? "not searched"}, not ${NCBI_VERSION}`);
+  expect(json?.contaminantList?.version === CONTAMINANT_LIST_VERSION && json?.contaminantList?.source === "downloaded by init",
+    `the contaminant list is ${json?.contaminantList?.version ?? "not stamped"} (${json?.contaminantList?.source ?? "no source"}), not ${CONTAMINANT_LIST_VERSION} downloaded by init`);
   const seq = (id: string) => (json?.sequences ?? []).find((s: any) => s.id === id);
   expect(seq("spec-1")?.result?.finalSpecies === "Russula emetica", `spec-1 was named ${seq("spec-1")?.result?.finalSpecies ?? "nothing"}, not Russula emetica`);
   expect((seq("spec-1")?.ncbiHitCount ?? 0) > 0, "spec-1 has no GenBank hits: GenBank was not searched");
@@ -210,8 +216,16 @@ async function main(argv: string[]): Promise<number> {
     { name: `${ncbiFolder}/info.txt`, body: `Built:    ${NCBI_VERSION} 04:00:00 EST\n` },
   ]));
 
+  // The contaminant list: the built-in one's names, under a version of its own.
+  const builtIn = readContaminantListFile(BUILT_IN_CONTAMINANT_LIST);
+  const contaminants = path.join(served, contaminantListFileName("macrofungi", CONTAMINANT_LIST_VERSION));
+  fs.writeFileSync(contaminants, contaminantListFileText({
+    flow: "macrofungi", version: CONTAMINANT_LIST_VERSION, changedAt: null,
+    entries: [...builtIn.contaminants.map((e) => ({ ...e, list: "contaminant" as const })), ...builtIn.neverContaminants.map((e) => ({ ...e, list: "never" as const }))],
+  }));
+
   // 2. init, from the stand-in.
-  const standIn = await startStandIn({ mycomapVersion: MYCOMAP_VERSION, mycomapDb, names, ncbi: { version: NCBI_VERSION, file: ncbi }, blast: [blastArchive] });
+  const standIn = await startStandIn({ mycomapVersion: MYCOMAP_VERSION, mycomapDb, names, ncbi: { version: NCBI_VERSION, file: ncbi }, blast: [blastArchive], contaminants: { version: CONTAMINANT_LIST_VERSION, file: contaminants } });
   const data = path.join(work, "data");
   try {
     const version1 = await tool(COMMAND_NAMES[0], ["--version"]);
@@ -222,7 +236,7 @@ async function main(argv: string[]): Promise<number> {
     const init = await tool(COMMAND_NAMES[0], ["init", "--yes", "--data", data], { env: standIn.env });
     if (init.status !== 0 || !/^Done\./m.test(init.stdout)) problems.push(`init did not finish (exit ${init.status})`);
     const fetched = standIn.requests.filter((r) => r !== "/api/downloads").map((r) => path.posix.basename(r)).sort();
-    const wanted = [mycomapDb, names, ncbi, blastArchive].map((f) => path.basename(f)).sort();
+    const wanted = [mycomapDb, names, ncbi, contaminants, blastArchive].map((f) => path.basename(f)).sort();
     if (JSON.stringify(fetched) !== JSON.stringify(wanted)) problems.push(`init downloaded ${fetched.join(", ") || "nothing"}, not ${wanted.join(", ")}`);
     const again = await tool(COMMAND_NAMES[1], ["init", "--yes", "--data", data], { env: standIn.env });
     if (again.status !== 0 || !/is up to date/.test(again.stdout)) problems.push("init run again did not say everything is up to date");

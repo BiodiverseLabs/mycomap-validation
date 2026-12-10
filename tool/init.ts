@@ -5,6 +5,7 @@
 //   MycoMap's BLAST database and names table   (rebuilt every night)
 //   GenBank's fungal ITS database               (every week; --no-ncbi leaves it out)
 //   BLAST+ 2.17.0 for this computer             (--no-blast leaves it out)
+//   MycoMap's macrofungi contaminant list       (a new version each time an admin changes it)
 //
 // Run it again to update: only what changed is downloaded. A broken download
 // carries on where it stopped. For a computer with no internet, run
@@ -13,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { contaminantListFileOf, readContaminantListFile } from "../src/contaminantListFile";
 import { unpackTarGz } from "./archive";
 import { BLAST_PLATFORMS, blastBuild, blastEntry, blastPlatform, PINNED_BLAST } from "./blastPlus";
 import { downloadFile, formatBytes, type Fetch } from "./download";
@@ -32,7 +34,7 @@ export function downloadsListUrl(env: NodeJS.ProcessEnv = process.env): string {
 export const SAVED_LIST = "mycomap-validation-downloads.json";
 const INSTALLED = "installed.json";
 
-export type Part = "mycomap-db" | "names" | "ncbi" | "blast";
+export type Part = "mycomap-db" | "names" | "ncbi" | "blast" | "contaminants";
 
 export interface Download {
   part: Part;
@@ -56,6 +58,11 @@ export type Installed = Partial<Record<Part, InstalledPart>> & { at?: string; bl
 interface DownloadsList {
   latest: null | { version: string; files: Array<{ id: string; fileName: string; url: string; bytes: number; sha256: string }> };
   ncbiIts?: null | { version: string; fileName: string; url: string; bytes: number; sha256: string };
+  /**
+   * Each validation flow's contaminant list, its newest version (db-<n>); the
+   * tool runs the macrofungi flow. Absent from lists made before it was offered.
+   */
+  contaminantLists?: null | Record<string, { version: string; changedAt: string | null; fileName: string; url: string; bytes: number; sha256: string } | null>;
 }
 
 /** What to download, from mycomap.org's list of downloads. */
@@ -76,6 +83,10 @@ export function downloadsFrom(list: DownloadsList, opts: { ncbi: boolean; blast:
   if (opts.ncbi && list.ncbiIts) {
     const n = list.ncbiIts;
     out.push({ part: "ncbi", what: "GenBank fungal ITS database", version: n.version, fileName: n.fileName, url: n.url, bytes: n.bytes, sha256: n.sha256 });
+  }
+  const c = list.contaminantLists?.macrofungi;
+  if (c) {
+    out.push({ part: "contaminants", what: "MycoMap contaminant list (macrofungi)", version: c.version, fileName: c.fileName, url: c.url, bytes: c.bytes, sha256: c.sha256 });
   }
   if (opts.blast) {
     const build = (opts.blastBuildFor ?? blastBuild)(opts.blast);
@@ -116,7 +127,7 @@ export function planText(needed: Download[], all: Download[], dataFolder: string
 /** Unpacked, the databases take about five times their download; refuse early when the disk cannot hold them. */
 export function spaceProblem(needed: Download[], freeBytes: number | null): string | null {
   if (freeBytes === null) return null;
-  const want = needed.reduce((sum, d) => sum + d.bytes * (d.part === "names" ? 1 : 6), 0);
+  const want = needed.reduce((sum, d) => sum + d.bytes * (d.part === "names" || d.part === "contaminants" ? 1 : 6), 0);
   if (freeBytes >= want) return null;
   return `There is not enough room: this needs about ${formatBytes(want)} free, and the disk has ${formatBytes(freeBytes)}. Free some space, or name a folder on another disk with --data.`;
 }
@@ -265,7 +276,8 @@ export function installFolder(part: Part, version: string, data: string): string
     case "mycomap-db": return path.join(data, "mycomap", version);
     case "ncbi": return path.join(data, "ncbi_its", version);
     case "blast": return path.join(data, "blast", version);
-    case "names": return data;
+    case "names":
+    case "contaminants": return data;
   }
 }
 
@@ -276,6 +288,18 @@ export function installFolder(part: Part, version: string, data: string): string
 async function install(d: Download, archive: string, data: string): Promise<void> {
   if (d.part === "names") {
     for (const old of fs.readdirSync(data).filter((f) => /^mycomap_sequences.*\.tsv(\.gz)?$/.test(f) && f !== d.fileName)) fs.rmSync(path.join(data, old));
+    await renameWhenFree(archive, path.join(data, d.fileName));
+    return;
+  }
+  if (d.part === "contaminants") {
+    // A file as it is, checked before it replaces the one a run would use.
+    try {
+      const file = readContaminantListFile(fs.readFileSync(archive, "utf8"));
+      if (file.flow !== "macrofungi") throw new Error(`it is the ${file.flow} list, not the macrofungi one`);
+    } catch (error) {
+      throw new InputError(`The contaminant list ${d.fileName} could not be read: ${(error as Error).message}. Run init again later.`);
+    }
+    for (const old of fs.readdirSync(data).filter((f) => contaminantListFileOf(f)?.flow === "macrofungi" && f !== d.fileName)) fs.rmSync(path.join(data, old));
     await renameWhenFree(archive, path.join(data, d.fileName));
     return;
   }

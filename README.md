@@ -23,7 +23,7 @@ here to read:
 [What it decides](#what-it-decides) says what they do in plain words, and the
 [worked examples](#worked-examples) run them on small, ready-made inputs.
 
-**Version 2.0.0.** It holds MycoMap's auto-validation rules v1.4, the
+**Version 2.1.0.** It holds MycoMap's auto-validation rules v1.4, the
 same code mycomap.org runs today. The tool's commands: `init` sets up MycoMap's and GenBank's
 databases and BLAST+ in one step, `run` names the sequences in a FASTA file on
 your own computer and decides each record as auto-validation would, and `ui`
@@ -40,11 +40,11 @@ full further down, in [Naming your own sequences](#naming-your-own-sequences).
 
 1. **Install the tool** with one line. On Windows, in PowerShell:
    ```powershell
-   irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.0.0/install.ps1 | iex
+   irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.ps1 | iex
    ```
    On a Mac or Linux, in Terminal:
    ```bash
-   curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.0.0/install.sh | sh
+   curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.sh | sh
    ```
 2. **Set it up, once.** The installer then runs `mycomap-validation init`,
    which downloads BLAST+ and MycoMap's and GenBank's reference databases. It
@@ -103,7 +103,10 @@ For each sequence of a specimen, in order:
 1. **Is it a contaminant?** A read whose best matches are moulds, yeasts or
    other common lab contaminants (*Cladosporium*, *Aspergillus*, *Candida* and
    others), or a family that has nothing to do with the specimen, is flagged
-   and not used to name it.
+   and not used to name it. The list of contaminants is MycoMap's own, kept
+   on mycomap.org: `init` downloads its newest version (see
+   [Setting it up](#setting-it-up-once-init)) and every result says which
+   version it used.
 2. **What do MycoMap's own DNA-validated sequences say?** This is where a
    specimen's name comes from. Hits in MycoMap's reference sequences
    ("MycoBLAST") count only when the reference is itself validated and close
@@ -696,13 +699,13 @@ You need nothing else installed. On **Windows**, open PowerShell (Start menu,
 type `powershell`, press Enter) and paste this line:
 
 ```powershell
-irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.0.0/install.ps1 | iex
+irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.ps1 | iex
 ```
 
 On a **Mac** (Terminal, in Applications > Utilities) or **Linux**:
 
 ```bash
-curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.0.0/install.sh | sh
+curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.sh | sh
 ```
 
 It says what it does as it goes:
@@ -747,15 +750,15 @@ Each download holds the tool and the Node.js it runs on.
 
    | Computer | File |
    |---|---|
-   | Windows (also Windows on ARM) | `mycomap-validation-2.0.0-windows-x64.zip` |
-   | Mac with Apple silicon (M1 or later) | `mycomap-validation-2.0.0-macos-arm64.zip` |
-   | Mac with an Intel processor | `mycomap-validation-2.0.0-macos-x64.zip` |
-   | Linux on Intel or AMD | `mycomap-validation-2.0.0-linux-x64.zip` |
-   | Linux on ARM | `mycomap-validation-2.0.0-linux-arm64.zip` |
+   | Windows (also Windows on ARM) | `mycomap-validation-2.1.0-windows-x64.zip` |
+   | Mac with Apple silicon (M1 or later) | `mycomap-validation-2.1.0-macos-arm64.zip` |
+   | Mac with an Intel processor | `mycomap-validation-2.1.0-macos-x64.zip` |
+   | Linux on Intel or AMD | `mycomap-validation-2.1.0-linux-x64.zip` |
+   | Linux on ARM | `mycomap-validation-2.1.0-linux-arm64.zip` |
 
    (On a Mac, Apple menu > About This Mac says which chip it has.)
 2. **Unzip it**: double-click the file (on Windows: right-click it, then
-   "Extract All…"). You get a folder, `mycomap-validation-2.0.0-…`, that
+   "Extract All…"). You get a folder, `mycomap-validation-2.1.0-…`, that
    you can keep anywhere.
 3. **Open a terminal in that folder.** Windows: open the folder, right-click an
    empty part of it and choose "Open in Terminal". Mac: open Terminal (in
@@ -849,6 +852,12 @@ pnpm tool init
   Intel or Apple silicon, Linux on Intel or ARM), pinned by its checksum. Only
   the two programs the tool runs are kept (about 36 MB). `--no-blast` leaves
   it out and uses the BLAST+ you already have (2.12 or newer).
+- **MycoMap's contaminant list for macrofungi**, a few kilobytes: the names
+  the rules treat as lab contaminants. Lichens and slime molds will have lists
+  of their own, since a lichen's alga is part of the lichen, not a
+  contaminant. Its admins change it on mycomap.org, and each change is a new
+  version (`macrofungi db-3`, `macrofungi db-4`, …). Without it the tool uses the copy built
+  into its release, which was mycomap.org's list on the day of the release.
 
 It says what it will download, and how big it is, before it starts, and asks
 first (`--yes` skips the question). **Run it again to update**: only what
@@ -934,6 +943,7 @@ sequence from the DNA, but cannot validate its record (see below). An optional
 | `--threads <n>` | How many processor cores BLAST may use (by default 4, or fewer on a smaller computer). |
 | `--no-ncbi` | Search MycoMap's sequences only. |
 | `--blast <folder>` | The folder holding `blastn`, if typing `blastn` in a terminal does not find it. |
+| `--contaminant-list <file>` | Use this contaminant list instead of the one `init` downloaded: for example an older version, to repeat a published run. Each version is at `https://mycomap.org/api/downloads/contaminant-list/macrofungi/db-<n>.json`. |
 | `--vision-key <key>` | Ask MycoMap Vision about each record, with your own key (or set `MYCOMAP_VISION_KEY`). See [MycoMap Vision](#mycomap-vision-optional). |
 | `--vision-url <address>` | Vision's address, if not the public one (or set `MYCOMAP_VISION_URL`). |
 | `--no-vision` | Do not ask Vision, even with `MYCOMAP_VISION_KEY` set. |
@@ -962,7 +972,7 @@ The results folder holds:
 
 | File | What it holds |
 |---|---|
-| `results.csv` | One row per sequence, for a spreadsheet: the DNA name and its confidence, the flags, a contaminant's likely name, GenBank's likely name, the best MycoMap and GenBank hits, and the MycoMap Validation version and database dates. |
+| `results.csv` | One row per sequence, for a spreadsheet: the DNA name and its confidence, the flags, a contaminant's likely name, GenBank's likely name, the best MycoMap and GenBank hits, and the MycoMap Validation version, database dates and contaminant list version (`contaminant_list`). |
 | `records.csv` | One row per record: validated, rejected or held for a person, the species, the read that carries it, the second source, and the reason in a sentence; with Vision, what it answered (or why it did not), the reads it set aside, and its model and answers version. |
 | `results.json` | Everything, for each sequence: the full result with every step the rules took and why, and its ten best hits from each database; and each record's decision with its working notes. |
 | `blast-mycomap.tsv`, `blast-ncbi.tsv` | BLAST's own tables of hits, as it wrote them. |
@@ -1342,7 +1352,10 @@ rules you ran.
 are archived on Zenodo each month, under CC BY 4.0:
 [10.5281/zenodo.24503494](https://doi.org/10.5281/zenodo.24503494) stands for every version. Cite the version
 nearest the MycoMap database date in your results (`results.csv` gives
-it), and give that date too: the database is rebuilt every night.
+it), and give that date too: the database is rebuilt every night. Give
+the contaminant list version as well (the `contaminant_list` column, such as
+`macrofungi db-3`): anyone can download that version and repeat the run with
+`--contaminant-list`.
 
 **Does GenBank ever name a specimen on its own?** Not under these rules.
 A specimen's name comes from DNA-validated MycoMap sequences (two or more
@@ -1409,7 +1422,8 @@ for plain Node comes with the command-line tool.
 | `aboveGenusNames.ts` | Which names are above genus, and so don't vote for a species |
 | `infragenericNames.ts` | Names of groups inside a genus (sections, subgenera) |
 | `specimenVotes.ts` | One vote per specimen in a species consensus |
-| `contaminantGenera.ts` | The contaminant list |
+| `contaminantGenera.ts` | The contaminant list as the engine ships it |
+| `contaminantListFile.ts` | The contaminant list as a file: what mycomap.org publishes for each version of a validation flow's list (macrofungi so far) and the tool downloads (`db-<n>`) |
 | `contaminantLikelyName.ts` | A flagged contaminant's likely name and confidence |
 | `genbankLikelyName.ts` | When a specimen with only GenBank matches gets GenBank's likely name (never its DNA name) |
 | `sequenceExclusionFlags.ts` | The flags that take a sequence out of a decision (non-target, wrong specimen, contaminant) |

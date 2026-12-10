@@ -16,6 +16,8 @@ import { exportRun } from "./export";
 import { InputError } from "./fasta";
 import { engineSequenceId, engineVersion, isOnlySequence, RESULT_COLUMNS, resultsCsv, runValidation, type SequenceOutcome } from "./run";
 import { serve } from "./testSupport";
+import { builtInContaminantList } from "./contaminantList";
+import { contaminantListFileText } from "../src/contaminantListFile";
 
 // A key or address in the shell must never send these tests' records to MycoMap Vision.
 delete process.env.MYCOMAP_VISION_KEY;
@@ -108,15 +110,17 @@ test("a sequence that matches three validated MycoMap specimens is named, and th
   assert.deepEqual(output.stamp, {
     tool: "mycomap-validation", engineVersion: engineVersion(), ranAt: "2026-11-20T12:00:00.000Z", blast: output.stamp.blast, blastSource: "on the PATH",
     databases: { mycomap: { version: "2026-11-21", namesTable: "mycomap_sequences_2026-11-20.tsv.gz", rows: 5 }, ncbi: null },
+    contaminantList: builtInContaminantList(),
     settings: { hitsPerSequence: 50, threads: 1 },
     vision: null,
   });
+  assert.ok(said.some((l) => /^Contaminant list macrofungi db-\d+, the copy built into this release: .* has none downloaded\. Run mycomap-validation init/.test(l)), "says the list is the built-in copy");
   assert.ok(said.some((l) => /GenBank's fungal ITS database is not in/.test(l)), "says GenBank was left out");
 
   const csv = fs.readFileSync(output.files.csv, "utf8").split("\r\n");
   assert.equal(csv[0], RESULT_COLUMNS.join(","));
   assert.match(csv[1], /^spec-1,Russula emetica,40,555,Russula emetica,\d+,,/);
-  assert.match(csv[1], /,2026-11-21,not searched$/, "the database's date comes from its own title, not the names table's file name");
+  assert.match(csv[1], new RegExp(`,2026-11-21,not searched,macrofungi ${builtInContaminantList().version}$`), "the database's date comes from its own title, not the names table's file name; the list's version is last");
   const json = JSON.parse(fs.readFileSync(output.files.json, "utf8"));
   assert.equal(json.engineVersion, engineVersion());
   assert.equal(json.sequences[0].result.steps.length > 0, true);
@@ -139,6 +143,33 @@ test("a sequence that matches three validated MycoMap specimens is named, and th
   const occurrence = fs.readFileSync(path.join(out, "darwin-core.csv"), "utf8").split("\r\n")[1];
   assert.ok(occurrence.startsWith(`spec-1,MaterialSample,,,,,,,,,,Fungi,Russula emetica,Russula emetica,MycoMap Validation ${engineVersion()},2026-11-20,`), occurrence);
   assert.match(exported.report, /spec-1: an isolate or specimen voucher .*; a location .*; a collection date/);
+}));
+
+test("a run uses the contaminant list init downloaded, or one named with --contaminant-list, and says which in every output", needsBlast, () => inTemp(async (dir) => {
+  const data = dataFolder(dir, { validated: true });
+  const list = (version: string) => contaminantListFileText({ flow: "macrofungi", version, changedAt: "2026-12-09T21:48:00.000Z", entries: [{ name: "Aspergillus", list: "contaminant", rank: "genus" }, { name: "Pleosporales", list: "contaminant", rank: "order" }] });
+  fs.writeFileSync(path.join(data, "mycomap_contaminants_macrofungi_db-7.json"), list("db-7"));
+  const fasta = path.join(dir, "seqs.fasta");
+  fs.writeFileSync(fasta, QUERIES(bases(1)));
+  fs.writeFileSync(path.join(dir, "records.csv"), "sequence,name\nspec-1,Russula emetica\n");
+  const said: string[] = [];
+  const downloaded = await runValidation({ fasta, records: path.join(dir, "records.csv"), data, out: path.join(dir, "a"), threads: 1, ncbi: true, say: (l) => said.push(l) });
+  assert.deepEqual(downloaded.stamp.contaminantList, { flow: "macrofungi", version: "db-7", changedAt: "2026-12-09T21:48:00.000Z", source: "downloaded by init", file: "mycomap_contaminants_macrofungi_db-7.json", names: ["Aspergillus", "Pleosporales"] });
+  assert.ok(said.includes("Contaminant list macrofungi db-7 (downloaded by init)."));
+  assert.match(fs.readFileSync(downloaded.files.csv, "utf8").split("\r\n")[1], /,macrofungi db-7$/);
+  assert.match(fs.readFileSync(downloaded.files.recordsCsv, "utf8").split("\r\n")[1], /,macrofungi db-7$/);
+  assert.equal(JSON.parse(fs.readFileSync(downloaded.files.json, "utf8")).contaminantList.version, "db-7");
+  exportRun({ folder: path.join(dir, "a") });
+  assert.match(fs.readFileSync(path.join(dir, "a", "darwin-core.csv"), "utf8"), /MycoMap contaminant list macrofungi db-7/, "the Darwin Core references name the list");
+
+  const older = path.join(dir, "older list.json");
+  fs.writeFileSync(older, list("db-2"));
+  const lines: string[] = [];
+  const code = await main(["run", fasta, "--data", data, "--out", path.join(dir, "b"), "--threads", "1", "--contaminant-list", older], (l) => lines.push(l));
+  assert.equal(code, 0, lines.join("\n"));
+  assert.ok(lines.some((l) => /^Results \(MycoMap Validation .*; contaminant list macrofungi db-2\):$/.test(l)), lines.join("\n"));
+  const json = JSON.parse(fs.readFileSync(path.join(dir, "b", "results.json"), "utf8"));
+  assert.deepEqual([json.contaminantList.version, json.contaminantList.source], ["db-2", "named with --contaminant-list"]);
 }));
 
 test("the same hits on records that are not validated do not name the sequence", needsBlast, () => inTemp(async (dir) => {
@@ -272,9 +303,9 @@ test("results.csv quotes a field with a comma or a quote, and names a contaminan
       contaminantLikelyName: { name: "Hypomyces chrysospermus" }, genbankLikelyName: { name: "Hypomyces rosellus", confidence: 62, likelyFamily: "Hypocreaceae", recordFamily: "Russulaceae", familyDiffers: true } },
     mycomapHits: [], ncbiHits: [], mycomapHitCount: 0, ncbiHitCount: 0,
   } as unknown as SequenceOutcome;
-  const stamp = { engineVersion: "2.0.0-beta.7", databases: { mycomap: { version: "2026-11-20" }, ncbi: { version: "2026-11-15" } } } as never;
+  const stamp = { engineVersion: "2.0.0-beta.7", databases: { mycomap: { version: "2026-11-20" }, ncbi: { version: "2026-11-15" } }, contaminantList: { flow: "macrofungi", version: "db-3" } } as never;
   const row = resultsCsv([outcome], stamp).split("\r\n")[1];
-  assert.equal(row, '"plate 7, ""A1""",Russula,,300,,,contaminant,Hypomyces chrysospermus,Hypomyces rosellus,GenBank points to Hypocreaceae; the record is Russulaceae: possibly a specimen switch or an off-target read.,,0,,,0,,,2.0.0-beta.7,2026-11-20,2026-11-15');
+  assert.equal(row, '"plate 7, ""A1""",Russula,,300,,,contaminant,Hypomyces chrysospermus,Hypomyces rosellus,GenBank points to Hypocreaceae; the record is Russulaceae: possibly a specimen switch or an off-target read.,,0,,,0,,,2.0.0-beta.7,2026-11-20,2026-11-15,macrofungi db-3');
   assert.equal(summaryLine(outcome), '  plate 7, "A1": no DNA name  [contaminant; likely Hypomyces chrysospermus; GenBank suggests Hypomyces rosellus (62%)]');
 });
 

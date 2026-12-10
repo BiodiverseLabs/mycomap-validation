@@ -25,6 +25,7 @@
 // Only validated records are written: a held or rejected record has no name
 // to give.
 import type { SampleDetails } from "./fasta";
+import { contaminantListLabel } from "./contaminantList";
 import { calendarDate, cleanCollector, insdcCountry } from "./genbankRules";
 import type { RecordOutcome } from "./records";
 import { csvText, identifiedByTool, recordDetails, recordLink, type LoadedRun } from "./runFolder";
@@ -103,6 +104,8 @@ export function darwinCoreRow(run: LoadedRun, record: RecordOutcome): { row: Dwc
       `MycoMap reference sequences ${s.databases.mycomap.version ?? "of unknown date"} (https://mycomap.org/data-downloads)`,
       s.databases.ncbi ? `GenBank fungal ITS ${s.databases.ncbi.version ?? "of unknown date"}` : "GenBank fungal ITS not searched",
       `BLAST+ ${s.blast}`,
+      // Runs made before 2.1.0 do not say which list they used.
+      ...(s.contaminantList ? [`MycoMap contaminant list ${contaminantListLabel(s.contaminantList)}`] : []),
       // Only for a record Vision answered for (runs made before the tool asked Vision have no vision).
       ...(record.vision?.status === "answered" ? [`MycoMap Vision ${record.vision.model ?? "(model not given)"}${record.vision.answersVersion ? `, answers ${record.vision.answersVersion}` : ""}`] : []),
       "MycoMap Validation (https://github.com/BiodiverseLabs/mycomap-validation)",

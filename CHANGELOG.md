@@ -4,6 +4,38 @@ Every change to a rule gets its own release number. A release that leaves
 every decision the same is a patch; one that changes a decision is a minor or
 major release, and says here which decisions change.
 
+## 2.1.0 (2026-12-10)
+
+The contaminant list can come from the caller. `AnalysisPorts.contaminantNames`
+(optional) hands the analysis the list to check the top NCBI hits against;
+mycomap.org gives the one its admins keep. Without the port, or replaying a
+case recorded before it, the analysis uses `CONTAMINANT_GENERA` as before, so
+no earlier decision changes. A run given a longer list flags the sequences
+whose top NCBI hits name the added groups. `isContaminantName` takes an
+optional list, and `setActiveContaminantNames` sets the one it reads by
+default.
+
+MycoMap Validation downloads the contaminant list. Each validation flow has
+its own list on mycomap.org, since a lichen's photobiont or a slime mold's
+bacteria are no contaminants there; macrofungi is the only flow with one so
+far, and it is the list the tool's rules use. mycomap.org publishes each
+version of it as a file (`src/contaminantListFile.ts`, format
+`mycomap-contaminant-list/1` with a `flow`: written by mycomap.org and read by
+the tool with the same code), and `init` downloads the newest with the
+databases, replacing the old one when an admin changes the
+list. `run` checks GenBank hits against it, or against a file named with
+`--contaminant-list` (an older version, to repeat a run), or, with none
+downloaded, the copy built into the release (`db-3`: the old list, plus
+Penicillium, Mucor, Epicoccum, Alternaria, Botrytis and Fusarium, which
+mycomap.org had kept only for draft rules it did not adopt, plus Pleosporaceae
+and Pleosporales). The rules use every contaminant on the list. The file also
+carries mycomap.org's never-a-contaminant list (Trichoderma, Morchella, …),
+which these rules do not read yet. The run's stamp, results.csv and records.csv
+(a new last column, `contaminant_list`, such as `macrofungi db-3`), the Darwin Core references and the
+browser app say which version was used. A decision changes where a top
+GenBank hit's title names one of those eight added names, or whatever the list
+gains or loses later: this release is 2.1.0.
+
 ## 2.0.0 (2026-11-24)
 
 The first full release. The rules are those of MycoMap auto-validation v1.4,

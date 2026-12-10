@@ -5,9 +5,12 @@
 //   mycomap_blastdb_<date>.tar.gz       → mycomap.n*   (MycoMap's sequences)
 //   mycomap_sequences_<date>.tsv.gz     → kept as it is (the names table)
 //   ncbi-its-blastdb-<date>.tar.gz      → genbank_its.n*, refseq_its.n* (optional)
+//   mycomap_contaminants_macrofungi_db-<n>.json → kept as it is (the contaminant list; optional:
+//                                         without it a run uses the one built in)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { contaminantListFileOf } from "../src/contaminantListFile";
 import { InputError } from "./fasta";
 
 export const DOWNLOADS_PAGE = "https://mycomap.org/data-downloads";
@@ -27,6 +30,8 @@ export interface DataFiles {
   ncbiDbs: string[] | null;
   /** The NCBI build's date, from its info.txt or its folder name. */
   ncbiVersion: string | null;
+  /** The newest macrofungi contaminant list init downloaded (mycomap_contaminants_macrofungi_db-<n>.json), or null. */
+  contaminantList: string | null;
 }
 
 /** Every file under the folder, three levels down at most. */
@@ -81,7 +86,17 @@ export function findDataFiles(folder: string, opts: { ncbi: boolean }): DataFile
       ncbiVersion = built ?? DATED.exec(path.basename(dir))?.[1] ?? null;
     }
   }
-  return { folder, mycomapDb: mycomapDb!, namesTable: namesTable!, ncbiDbs, ncbiVersion };
+  return { folder, mycomapDb: mycomapDb!, namesTable: namesTable!, ncbiDbs, ncbiVersion, contaminantList: newestContaminantList(files) };
+}
+
+/** The macrofungi contaminant list with the highest version among the files, or null. */
+export function newestContaminantList(files: readonly string[]): string | null {
+  let best: { file: string; n: number } | null = null;
+  for (const file of files) {
+    const of = contaminantListFileOf(path.basename(file));
+    if (of?.flow === "macrofungi" && (!best || of.number > best.n)) best = { file, n: of.number };
+  }
+  return best?.file ?? null;
 }
 
 /**

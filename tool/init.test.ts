@@ -18,6 +18,8 @@ import { downloadFile } from "./download";
 import { InputError } from "./fasta";
 import { downloadsFrom, planText, readInstalled, renameWhenFree, runInit, SAVED_LIST, spaceProblem, stillNeeded, type InitOptions } from "./init";
 import { serve, tarGz, type Served } from "./testSupport";
+import { contaminantListFileName, contaminantListFileText } from "../src/contaminantListFile";
+import { chooseContaminantList } from "./contaminantList";
 
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 
@@ -192,6 +194,55 @@ test("for a computer with no internet: --download-only fills a folder with the f
   fs.appendFileSync(path.join(stick, "mycomap_sequences_2026-11-20.tsv.gz"), "x");
   await assert.rejects(runInit({ ...opts(path.join(dir, "third"), { from: stick, fetch: noNetwork, platform: "aarch64-macosx" }) }), /The downloaded MycoMap names table is not the published file: it is [\d,]+ bytes/);
   await assert.rejects(runInit(opts(path.join(dir, "fourth"), { from: path.join(dir, "empty") })), /has no mycomap-validation-downloads\.json/);
+}));
+
+/** Offers a version of the contaminant list in the server's list of downloads, as mycomap.org does. */
+function offerContaminantList(server: Served, version: string, names: string[], body?: Buffer) {
+  const file = body ?? Buffer.from(contaminantListFileText({
+    flow: "macrofungi", version, changedAt: "2026-12-09T21:48:00.000Z",
+    entries: names.map((name) => ({ name, list: "contaminant" as const, rank: name.endsWith("ales") ? "order" : "genus" })),
+  }));
+  const at = `/api/downloads/contaminant-list/macrofungi/${version}.json`;
+  server.files.set(at, file);
+  const list = JSON.parse(String(server.files.get("/api/downloads")));
+  list.contaminantLists = { macrofungi: { version, changedAt: "2026-12-09T21:48:00.000Z", fileName: contaminantListFileName("macrofungi", version), url: `${server.base}${at}`, bytes: file.length, sha256: sha(file) } };
+  server.files.set("/api/downloads", JSON.stringify(list));
+}
+
+test("init downloads mycomap.org's contaminant list with the databases, replaces it when an admin changes it, and run uses the newest", () => withServer("2026-11-20", async (server, opts, dir) => {
+  const data = path.join(dir, "data");
+  offerContaminantList(server, "db-3", ["Aspergillus", "Pleosporales"]);
+  const said: string[] = [];
+  const first = await runInit(opts(data, { say: (l) => said.push(l) }));
+  assert.deepEqual(first.downloaded.map((d) => d.part), ["mycomap-db", "names", "ncbi", "contaminants", "blast"]);
+  assert.match(said[0], /  MycoMap contaminant list \(macrofungi\) +db-3 /);
+  assert.equal(readInstalled(data).contaminants?.version, "db-3");
+  assert.equal(path.basename(findDataFiles(data, { ncbi: true }).contaminantList!), "mycomap_contaminants_macrofungi_db-3.json");
+
+  const before = server.requests.length;
+  assert.equal((await runInit(opts(data))).upToDate, true, "the same version is not downloaded again");
+  assert.deepEqual(server.requests.slice(before).map((r) => r.path), ["/api/downloads"]);
+
+  offerContaminantList(server, "db-4", ["Aspergillus", "Pleosporales", "Trichothecium"]);
+  const update = await runInit(opts(data));
+  assert.deepEqual(update.downloaded.map((d) => d.part), ["contaminants"], "only the list, when only the list changed");
+  assert.deepEqual(fs.readdirSync(data).filter((f) => f.startsWith("mycomap_contaminants")), ["mycomap_contaminants_macrofungi_db-4.json"], "the old version is removed");
+  const used = chooseContaminantList(findDataFiles(data, { ncbi: true }).contaminantList, null);
+  assert.deepEqual([used.version, used.source, used.names], ["db-4", "downloaded by init", ["Aspergillus", "Pleosporales", "Trichothecium"]]);
+
+  // A file with the right checksum that is not a list (a server's error page, say) never replaces the one a run uses.
+  offerContaminantList(server, "db-5", [], Buffer.from("<html>Bad gateway</html>"));
+  await assert.rejects(runInit(opts(data)), /The contaminant list mycomap_contaminants_macrofungi_db-5\.json could not be read: it is not a JSON file\. Run init again later\./);
+  assert.deepEqual(fs.readdirSync(data).filter((f) => f.startsWith("mycomap_contaminants")), ["mycomap_contaminants_macrofungi_db-4.json"]);
+  assert.equal(readInstalled(data).contaminants?.version, "db-4");
+}));
+
+test("a list of downloads from before the contaminant list was offered still sets up; run then uses the built-in copy", () => withServer("2026-11-20", async (_server, opts, dir) => {
+  const data = path.join(dir, "data");
+  const result = await runInit(opts(data, { blast: false }));
+  assert.deepEqual(result.downloaded.map((d) => d.part), ["mycomap-db", "names", "ncbi"]);
+  assert.equal(findDataFiles(data, { ncbi: true }).contaminantList, null);
+  assert.equal(chooseContaminantList(null, null).source, "built into this release");
 }));
 
 test("no MycoMap database published yet, or no mycomap.org, is said in words", async () => {

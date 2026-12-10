@@ -19,6 +19,8 @@ export interface StandInFiles {
   ncbi?: { version: string; file: string } | null;
   /** NCBI's BLAST+ archives, served under /blast/ by their own names. */
   blast?: string[];
+  /** A macrofungi contaminant list file (mycomap_contaminants_macrofungi_db-<n>.json), if one is to be offered. */
+  contaminants?: { version: string; file: string } | null;
 }
 
 export interface StandIn {
@@ -48,12 +50,13 @@ export function downloadsList(base: string, files: StandInFiles) {
       ],
     },
     ncbiIts: files.ncbi ? { version: files.ncbi.version, ...described(files.ncbi.file, url(files.ncbi.file)) } : null,
+    contaminantLists: files.contaminants ? { macrofungi: { version: files.contaminants.version, changedAt: null, ...described(files.contaminants.file, url(files.contaminants.file)) } } : null,
   };
 }
 
 export async function startStandIn(files: StandInFiles): Promise<StandIn> {
   const served = new Map<string, string>();
-  for (const f of [files.mycomapDb, files.names, files.ncbi?.file].filter((f): f is string => !!f)) served.set(`/files/${path.basename(f)}`, f);
+  for (const f of [files.mycomapDb, files.names, files.ncbi?.file, files.contaminants?.file].filter((f): f is string => !!f)) served.set(`/files/${path.basename(f)}`, f);
   for (const f of files.blast ?? []) served.set(`/blast/${path.basename(f)}`, f);
   const requests: string[] = [];
   let list = "";

@@ -16,6 +16,7 @@ import { BLAST_PLATFORMS, PINNED_BLAST } from "./blastPlus";
 import { genbankLikelyNameLabel } from "../src/genbankLikelyName";
 import { defaultDataFolder } from "./dataFolder";
 import { EXPORT_FORMATS, exportRun, parseFormats, type ExportFormat } from "./export";
+import { contaminantListLabel } from "./contaminantList";
 import { InputError } from "./fasta";
 import { runInit } from "./init";
 import { ncbiAccess } from "./ncbiRefresh";
@@ -73,6 +74,9 @@ run options:
   --threads <n>           BLAST threads (default: ${defaultThreads()})
   --no-ncbi               search MycoMap's sequences only, even if GenBank's are downloaded
   --blast <folder>        the folder holding blastn, if it is not on your PATH
+  --contaminant-list <file>  a contaminant list to use instead of the one init
+                          downloaded: e.g. an older version, to repeat a run
+                          (https://mycomap.org/api/downloads/contaminant-list/macrofungi/db-<n>.json)
   --vision-key <key>      ask MycoMap Vision about each record, with your own key
                           (or set MYCOMAP_VISION_KEY): an "inat:" or "mo:" record by
                           its observation number, another by the folder of photos
@@ -138,6 +142,8 @@ export interface ParsedArgs {
   threads?: number;
   ncbi: boolean;
   blast?: string;
+  /** run: a contaminant list file to use instead of the downloaded one. */
+  contaminantList?: string;
   /** run: ask NCBI live (opt-in), with the person's own key and email address. */
   refreshNcbi?: boolean;
   ncbiKey?: string;
@@ -176,7 +182,7 @@ export function visionFromArgs(args: ParsedArgs, env: NodeJS.ProcessEnv = proces
   return visionSettings({ key: args.visionKey ?? null, url: args.visionUrl ?? null, env });
 }
 
-const TAKES_VALUE = new Set(["--records", "--data", "--out", "--threads", "--blast"]);
+const TAKES_VALUE = new Set(["--records", "--data", "--out", "--threads", "--blast", "--contaminant-list"]);
 const INIT_TAKES_VALUE = new Set(["--data", "--platform", "--download-only", "--from"]);
 
 function parseUi(rest: string[]): ParsedArgs {
@@ -315,6 +321,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       if (arg === "--threads") {
         if (!/^\d+$/.test(value) || Number(value) < 1) throw new InputError(`--threads takes a whole number of 1 or more, not "${value}".`);
         parsed.threads = Number(value);
+      } else if (arg === "--contaminant-list") {
+        parsed.contaminantList = value;
       } else {
         parsed[arg.slice(2) as "records" | "data" | "out" | "blast"] = value;
       }
@@ -463,12 +471,13 @@ export async function main(argv: string[], print: (line: string) => void = conso
       threads: args.threads ?? defaultThreads(),
       ncbi: args.ncbi,
       blastFolder: args.blast ?? null,
+      contaminantList: args.contaminantList ? from(args.contaminantList) : null,
       refreshNcbi,
       vision,
       say: print,
     });
     print("");
-    print(`Results (MycoMap Validation ${output.stamp.engineVersion}; MycoMap database ${output.stamp.databases.mycomap.version ?? "of unknown date"}; GenBank ${output.stamp.databases.ncbi ? output.stamp.databases.ncbi.version ?? "of unknown date" : "not searched"}${liveNote(output.stamp.databases.ncbi?.live)}):`);
+    print(`Results (MycoMap Validation ${output.stamp.engineVersion}; MycoMap database ${output.stamp.databases.mycomap.version ?? "of unknown date"}; GenBank ${output.stamp.databases.ncbi ? output.stamp.databases.ncbi.version ?? "of unknown date" : "not searched"}${liveNote(output.stamp.databases.ncbi?.live)}; contaminant list ${contaminantListLabel(output.stamp.contaminantList) ?? "built in"}):`);
     for (const o of output.sequences) print(summaryLine(o));
     print("");
     const v = output.stamp.vision;

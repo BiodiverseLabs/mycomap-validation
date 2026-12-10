@@ -28,6 +28,7 @@ export function statusHtml(status) {
     <div><dt>MycoMap database</dt><dd>${esc(d.mycomap ?? "date unknown")}</dd></div>
     <div><dt>GenBank fungal ITS</dt><dd>${d.ncbi ? esc(d.ncbi) : "not downloaded"}</dd></div>
     <div><dt>BLAST+</dt><dd>${esc(d.blast)}</dd></div>
+    ${d.contaminants ? `<div><dt>Contaminant list</dt><dd>${esc(d.contaminants)}</dd></div>` : ""}
   </dl>`;
 }
 
@@ -56,7 +57,7 @@ export function progressHtml(progress) {
 function stampLine(r) {
   const db = r.databases;
   const live = db.ncbi?.live?.sequences?.length ? ` · ${esc(db.ncbi.live.label)} ${esc(db.ncbi.live.date)} for ${db.ncbi.live.sequences.length} sequence${db.ncbi.live.sequences.length === 1 ? "" : "s"}` : "";
-  return `MycoMap Validation ${esc(r.engineVersion)} · MycoMap database ${esc(db.mycomap.version ?? "of unknown date")} · GenBank ${db.ncbi ? esc(db.ncbi.version ?? "downloaded") : "not searched"}${live} · BLAST+ ${esc(r.blast)} · ${esc((r.ranAt ?? "").slice(0, 16).replace("T", " "))} UTC`;
+  return `MycoMap Validation ${esc(r.engineVersion)} · MycoMap database ${esc(db.mycomap.version ?? "of unknown date")} · GenBank ${db.ncbi ? esc(db.ncbi.version ?? "downloaded") : "not searched"}${live}${r.contaminantList ? ` · contaminant list ${esc(r.contaminantList.flow ?? "macrofungi")} ${esc(r.contaminantList.version)}` : ""} · BLAST+ ${esc(r.blast)} · ${esc((r.ranAt ?? "").slice(0, 16).replace("T", " "))} UTC`;
 }
 
 function flagsOf(result) {

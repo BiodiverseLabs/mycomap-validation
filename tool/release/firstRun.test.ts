@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { blastPlatform } from "../blastPlus";
-import { blockedCommand, cmdQuote, MACOS_NO_NETWORK, MYCOMAP_VERSION, NCBI_VERSION, resultProblems, versionOfDownload } from "./firstRun";
+import { blockedCommand, cmdQuote, CONTAMINANT_LIST_VERSION, MACOS_NO_NETWORK, MYCOMAP_VERSION, NCBI_VERSION, resultProblems, versionOfDownload } from "./firstRun";
 import { DOWNLOAD_PLATFORMS } from "./nodeRuntime";
 
 /** results.json as a right first run writes it (the parts the check reads). */
@@ -16,6 +16,7 @@ function goodRun() {
   return {
     tool: "mycomap-validation", engineVersion: "2.0.0", blast: "blastn: 2.17.0+", blastSource: "installed by init",
     databases: { mycomap: { version: MYCOMAP_VERSION }, ncbi: { version: NCBI_VERSION } },
+    contaminantList: { version: CONTAMINANT_LIST_VERSION, source: "downloaded by init" },
     sequences: [
       { id: "spec-1", ncbiHitCount: 1, result: { finalSpecies: "Russula emetica" } },
       { id: "spec-2", ncbiHitCount: 0, result: { finalSpecies: null } },
@@ -35,6 +36,8 @@ test("each way a first run can go wrong is named", () => {
     ["another BLAST+", (r) => { r.blast = "blastn: 2.12.0+"; }, /not 2\.17\.0/],
     ["GenBank not searched", (r) => { r.databases.ncbi = null; }, /GenBank's database is not searched/],
     ["GenBank with no hits", (r) => { r.sequences[0].ncbiHitCount = 0; }, /no GenBank hits/],
+    ["the built-in contaminant list", (r) => { r.contaminantList = { version: "db-3", source: "built into this release" }; }, /the contaminant list is db-3 \(built into this release\), not db-9999 downloaded by init/],
+    ["no contaminant list stamped", (r) => { delete r.contaminantList; }, /the contaminant list is not stamped/],
     ["the wrong name", (r) => { r.sequences[0].result.finalSpecies = "Russula nobilis"; }, /spec-1 was named Russula nobilis/],
     ["a name for nothing", (r) => { r.sequences[1].result.finalSpecies = "Hypomyces chrysospermus"; }, /spec-2 \(matching nothing\) was named/],
     ["a held record", (r) => { r.records[0].decision = "held"; }, /spec-1's record was held/],
