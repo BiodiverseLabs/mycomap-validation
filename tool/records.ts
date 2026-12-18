@@ -212,6 +212,8 @@ export function offlineRecordPorts(input: {
     recordVisionHold: async () => undefined,
     loadDnaFamily: async (species) => (species ? familyAnswer(species, families).family : null),
     loadObserverIdentification: async () => (group.observerName ? { name: group.observerName, source: "observer_identification" } : null),
+    // A run file knows no name of the record but the observer's.
+    loadRecordNames: async () => (group.observerName ? [group.observerName] : []),
     loadStoredAnalyses: async (ids) => Object.fromEntries(ids.filter((id) => results[id]).map((id) => [id, results[id] as unknown as Record<string, any>])),
     fetchRic: async (ids) => ({
       ok: true,

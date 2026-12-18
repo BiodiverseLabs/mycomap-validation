@@ -41,4 +41,7 @@ export * from "./visionDecisionEvents";
 export * from "./analysisJobResult";
 export * from "./crossReadCase";
 export * from "./crossReadPasses";
+export * from "./fallbackName";
+export * from "./fewResults";
 export * from "./strayReadPass";
+export * from "./queryOrientation";

@@ -19,6 +19,7 @@ import {
   newNameVotePool,
   placeVoteHits,
   queryClusterAccessions,
+  readStandsApart,
   recordKeyOfSequence,
   recordReadsOutsideCluster,
   taxonWordsToPlace,
@@ -563,4 +564,39 @@ test("existing name: each condition refuses on its own, and the new name is made
   assert.equal(refusal({ pool: [...existingPool, existingVote("ncbi", "FAR1", "Hydnellum mirabile", 97.9)] }), "name_on_distant_sequence");
   assert.equal(refusal({ recordFamily: "Fomitopsidaceae", nameFamily: "Bankeraceae" }), "family_differs");
   assert.equal(refusal({ recordFamily: null, nameFamily: "Bankeraceae" }), null, "an unknown family does not refuse");
+});
+
+// ── a read that stands apart inside its cluster (Steve, 2026-12-15, sequence 811906) ──
+
+const gapRow = (id: string, toQuery: number | null, toCentre: number | null, inCluster = true) => ({ id, in_query_cluster: inCluster, identity_to_query_normalized: toQuery, identity_to_medoid_normalized: toCentre });
+const apartGap = (rows: ReturnType<typeof gapRow>[], medoid = "2") => ({ analyze_output: { summary: { medoid_id: medoid }, sequences: [gapRow("Query_1", 100, 98.7), ...rows] } });
+
+test("stands apart: 811906, at most 98.77% to mates that are all close to their own centre", () => {
+  const gap = apartGap([gapRow("2", 98.7, 100), gapRow("3", 98.77, 99.85), gapRow("4", 98.62, 99.9), gapRow("5", 99.9, 95, false)]);
+  assert.deepEqual(readStandsApart(gap, ["1"]), { closest: 98.77, others: 99.85, mates: 3 }, "a hit of another cluster is not a mate");
+});
+
+test("stands apart: not when one mate reaches 99%, nor when the mates themselves are spread", () => {
+  assert.equal(readStandsApart(apartGap([gapRow("2", 98.7, 100), gapRow("3", 99, 99.5)]), ["1"]), null);
+  assert.equal(readStandsApart(apartGap([gapRow("2", 98.7, 100), gapRow("3", 98.2, 98.9)]), ["1"]), null);
+});
+
+test("stands apart: the record's own reads are not mates, and one near the centre means the read is the odd one, not the record", () => {
+  const mates = [gapRow("2", 98.7, 100), gapRow("3", 98.6, 99.8)];
+  assert.deepEqual(readStandsApart(apartGap([...mates, gapRow("9", 99.9, 98.7)]), ["1", "9"]), { closest: 98.7, others: 99.8, mates: 2 });
+  assert.equal(readStandsApart(apartGap([...mates, gapRow("9", 98.7, 99.9)]), ["1", "9"]), null);
+});
+
+test("stands apart: not said when it cannot be told", () => {
+  assert.equal(readStandsApart(null, ["1"]), null);
+  assert.equal(readStandsApart({}, ["1"]), null);
+  assert.equal(readStandsApart(apartGap([gapRow("2", 98.7, 100)]), ["1"]), null, "one mate is no group");
+  assert.equal(readStandsApart(apartGap([gapRow("2", 98.7, 100), gapRow("3", null, 99.8)]), ["1"]), null, "an identity is missing");
+  assert.equal(readStandsApart(apartGap([gapRow("2", 98.7, 100), gapRow("3", 98.6, 99.8)], "Query_1"), ["1"]), null, "the read itself is the centre");
+});
+
+test("existing name: for a read that stands apart, GenBank's name needs a hit at the identity asked for", () => {
+  const input = { pool: existingPool, genbank: existingGenbank, sharedNames: existingShared };
+  assert.equal(existingSpeciesName({ ...input, minIdentity: 99.5 }).suggestion?.name, "Hydnellum mirabile");
+  assert.equal(existingSpeciesName({ ...input, minIdentity: 99.6 }).refusal, "name_on_distant_sequence");
 });

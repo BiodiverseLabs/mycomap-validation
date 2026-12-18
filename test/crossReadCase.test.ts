@@ -81,8 +81,9 @@ test("a case keeps the record's reads without where their BLAST files are, and o
 
 test("what is written down: the saved analyses read, the saves and flags in order, the record store's answer, and the log", async () => {
   const { recorded } = await record();
-  // The non-target pass reads both; the no-BLAST-hits pass then reads read 1 only (read 2 was set aside).
-  assert.deepEqual(recorded.calls.loadSavedResults.map((c) => c.asked), ['[["1","2"]]', '[["1"]]']);
+  // The too-few-results pass and the non-target pass each read both; the no-BLAST-hits pass then reads read 1 only
+  // (read 2 was set aside).
+  assert.deepEqual(recorded.calls.loadSavedResults.map((c) => c.asked), ['[["1","2"]]', '[["1","2"]]', '[["1"]]']);
   assert.deepEqual(recorded.result.effects.map((e) => e.port), ["saveResult", "postSequenceFlags"]);
   assert.match(recorded.result.effects[0].asked, /^\["2",\{.*"finalSpecies":"Non-Target: Mycena galericulata"/);
   assert.equal(recorded.result.effects[1].asked, '["2","flags[contaminant]=1"]');
@@ -121,7 +122,7 @@ test("a replay shows when the passes or the answers are not the recorded ones", 
   // The saved analyses changed in the case (read 2 now matches the family): the passes take another way, and the
   // replay stops at the first question the case cannot answer.
   const edited = JSON.parse(JSON.stringify(recorded)) as CrossReadCase;
-  (edited.calls.loadSavedResults[0].answer as any).value[1].resultData.steps[0].status = "pass";
+  (edited.calls.loadSavedResults[1].answer as any).value[1].resultData.steps[0].status = "pass";
   await assert.rejects(replayCrossReadCase(edited), (error) => error instanceof AnalysisReplayMiss && error.door === "loadSavedResults");
 });
 

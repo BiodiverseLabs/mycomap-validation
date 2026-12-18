@@ -448,7 +448,7 @@ export function refusalWords(status: number, body: any, call: Call, ctx: { url: 
     case 404: return `mycomap.org has no contribution ${ctx.id ?? ""} that this key can read: only the member who sent it, or an admin, can. Was it sent with another key?`.replace("  ", " ");
     case 409: return `${ctx.id ?? "The contribution"} has been decided, so it can no longer be withdrawn. Removing accepted sequences goes through a person: write to info@mycomap.org.`;
     case 413: return `mycomap.org refused it as too large: at most ${MAX_SEQUENCES_PER_CONTRIBUTION} sequences in one contribution.${theirs}${nothing}`;
-    case 423: return `Only mycomap.org takes contributions: ${ctx.url} does not (the dev site and local copies refuse them).${nothing} Send to ${DEFAULT_MYCOMAP_URL} (leave out --site and MYCOMAP_SITE_URL).`;
+    case 423: return `Only mycomap.org takes contributions: ${ctx.url} does not (local copies refuse them).${nothing} Send to ${DEFAULT_MYCOMAP_URL} (leave out --site and MYCOMAP_SITE_URL).`;
     case 429: {
       const after = typeof body?.retryAfter === "string" && !Number.isNaN(Date.parse(body.retryAfter)) ? new Date(body.retryAfter).toISOString().slice(0, 16).replace("T", " ") + " UTC" : null;
       return `Today's contributions for this key are used up.${after ? ` Send the rest after ${after}:` : " Send the rest tomorrow:"} run contribute again, and only what was not taken goes.${nothing}`;

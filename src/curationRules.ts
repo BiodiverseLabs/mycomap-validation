@@ -4,6 +4,7 @@
 // mycomap.org's batchAnalysisService.ts. Nothing here makes an outside call.
 import { ADJUSTED_IDENTITY_THRESHOLD, type AnalysisResult, type BlastHit, type DeterministicCurationRecommendation, type ParsedBlastResult, type SequenceRecord, calculateQueryCover, calculateSubjectCover, extractPlatformObsRef, extractSpeciesName, findSequenceRecordForHit, isExcludedReference, isTrashReference, obsSpeciesKey, parseFlags, sourceNonTargetStatus } from "./analysisRules";
 import { utf8Base64Url } from "./encoding";
+import { hitIsReversedAgainstMajority, judgeQueryOrientation } from "./queryOrientation";
 import { hasExcludedSequenceFlag } from "./sequenceExclusionFlags";
 import { isSpeciesLevelCurationTarget, speciesNamesMatch } from "./speciesNames";
 
@@ -47,6 +48,19 @@ export function deterministicCurationRecommendations(
       currentValue,
     });
   };
+  // Which way round the query is (queryOrientation.ts): when most hits align
+  // on the minus strand, the query is the reversed read (sequence 769658,
+  // 2026-12-13) and the plus-strand records, the query's own among them, are
+  // the ones to reverse complement. The query's own hit votes plus here; one
+  // vote does not outweigh the three minus votes a reversed query needs.
+  const orientation = judgeQueryOrientation(hits.map(hit => {
+    const seqRecord = findSequenceRecordForHit(hit, sequenceMap);
+    return {
+      minus: calculateQueryCover(hit, queryLen) < 0 || calculateSubjectCover(hit) < 0,
+      queryCoverPercent: calculateQueryCover(hit, queryLen),
+      votes: !!seqRecord && !isTrashReference(seqRecord) && !isExcludedReference(seqRecord),
+    };
+  }));
   for (const hit of hits) {
     const seqRecord = findSequenceRecordForHit(hit, sequenceMap);
     if (isTrashReference(seqRecord) || isExcludedReference(seqRecord)) continue;
@@ -61,7 +75,7 @@ export function deterministicCurationRecommendations(
     const obsSpeciesName = parentSp || obsSp;
     if (!seqRecord) continue;
     const recordId = String(seqRecord.id ?? hit.accession);
-    if (isNegCover) add(recordId, "reverse_complement", "reverse_complement", null);
+    if (hitIsReversedAgainstMajority(isNegCover, orientation)) add(recordId, "reverse_complement", "reverse_complement", null);
     if (!namingTarget) continue;
     if (meetsThreshold && displaySp && !speciesNamesMatch(displaySp, namingTarget)) {
       add(recordId, "update_sequence_name", namingTarget, displaySp);

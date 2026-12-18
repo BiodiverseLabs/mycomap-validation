@@ -190,7 +190,8 @@ export function evaluateAutovalidationEligibility(options: {
     };
   }
 
-  // The read pushed to iNat or MO and cited in the comment: the on-target ONT read with the most
+  // The read that carries the validation and is cited in the comment (the one pushed to iNat or MO
+  // is chosen by rankAutovalidationPushCandidates): the on-target ONT read with the most
   // reads in consensus, whatever its own score (2026-11-07: "On-target sequences should
   // be pushed in order of RiC only. Not the confidence"), and after every ONT read a
   // possibly-Sanger one (pushOrder). The record still qualifies as above (a read at 70 or more,
@@ -208,4 +209,34 @@ export function evaluateAutovalidationEligibility(options: {
     eligibleSequenceIds: [selected.id, ...ricEligible.map(item => item.id).filter(id => id !== selected.id)],
     selectedSequenceId: selected.id,
   };
+}
+
+/**
+ * The reads that may be pushed for a record already judged eligible, best
+ * first: every target read that passes the RiC rule, in pushOrder, whether or
+ * not its analysis names a species (2026-11-12: "we should just be pushing the
+ * highest RiC that hasnt been flagged as non-target"). The cited read
+ * (selectedSequenceId) needs a name; the pushed one does not. A RiC 100 read
+ * that named nothing lost to RiC 5 and RiC 3 reads of the same record
+ * (inat:380830422, inat:380827616).
+ *
+ * Between equal reads the cited one goes first, then one that names a species.
+ * This never decides whether a record validates, only which read stands for it.
+ * Not checked here: trash, live flags and ownership, which the caller reads
+ * from the record store.
+ */
+export function rankAutovalidationPushCandidates(options: {
+  sequenceIds: readonly string[];
+  analysisResults: Record<string, AutovalidationAnalysis | null | undefined>;
+  sequenceMetadata: Record<string, AutovalidationSequenceMetadata | undefined>;
+  citedSequenceId: string;
+}): string[] {
+  const cited = String(options.citedSequenceId);
+  const preference = (item: PushCandidate) =>
+    item.id === cited ? 2 : item.analysis?.status === "complete" && item.analysis.finalSpecies?.trim() ? 1 : 0;
+  return [...new Set(options.sequenceIds.map(String))]
+    .map((id): PushCandidate => ({ id, analysis: options.analysisResults[id], metadata: options.sequenceMetadata[id] }))
+    .filter(item => !isExcluded(item.analysis, item.metadata) && passesAutovalidationRic(item.metadata))
+    .sort((a, b) => pushOrder(a, b) || preference(b) - preference(a))
+    .map(item => item.id);
 }

@@ -47,7 +47,7 @@ export interface ParsedSpeciesName {
 }
 
 /** What an analysis writes in place of a name when it reached no name. */
-const VERDICT_PATTERN = /^(manual validation needed|singleton\b|likely chimera|chimera\b|non-target\b|non target\b|contaminant\b|no blast hits|no hits|unidentified|unknown\b)/i;
+const VERDICT_PATTERN = /^(manual validation needed|singleton\b|likely chimera|chimera\b|non-target\b|non target\b|contaminant\b|(no|few) blast hits|no hits|unidentified|unknown\b)/i;
 const GENUS_PATTERN = /^[A-Z][a-zë]+$/;
 const BARE_SP_PATTERN = /^(sp|spp|species)\.?$/i;
 const EPITHET_PATTERN = /^[a-zë][a-zë-]+$/;

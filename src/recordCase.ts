@@ -25,7 +25,7 @@ import { type RecordDecision, type RecordDecisionInput, type RecordDecisionPorts
 /** The ports whose answers the decision uses. settleReads also acts (Vision's pick, the trash); a replay only answers. */
 export const RECORD_QUESTION_PORTS = [
   "ncbiReadiness", "waitForVision", "settleReads", "visionFoundNoPhotos", "latestVisionAnswer",
-  "loadDnaFamily", "loadObserverIdentification", "loadStoredAnalyses", "fetchRic",
+  "loadDnaFamily", "loadObserverIdentification", "loadRecordNames", "loadStoredAnalyses", "fetchRic",
 ] as const;
 /** The ports the decision writes through. */
 export const RECORD_WRITE_PORTS = ["noteNcbiWait", "clearNcbiWait", "recordVisionEvents", "recordVisionHold"] as const;

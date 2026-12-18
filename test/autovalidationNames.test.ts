@@ -71,7 +71,7 @@ test("a provisional name under an order, class or kingdom reaches species", () =
 });
 
 test("verdict texts are not names", () => {
-  for (const name of ["Manual Validation Needed", "Singleton Sequence", "Likely Chimera - Singleton Sequence", "Non-Target: Botryobasidium sp. 'CA01'", "Non-Target: No BLAST hits", "Contaminant: Penicillium", "Chimera"]) {
+  for (const name of ["Manual Validation Needed", "Singleton Sequence", "Likely Chimera - Singleton Sequence", "Non-Target: Botryobasidium sp. 'CA01'", "Non-Target: No BLAST hits", "Few BLAST hits", "Contaminant: Penicillium", "Chimera"]) {
     assert.ok(isVerdictText(name), name);
     assert.equal(kind(name), "verdict", name);
   }

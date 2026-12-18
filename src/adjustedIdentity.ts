@@ -249,25 +249,25 @@ function findVariantRanges(seq1: string, seq2: string, scoringStart: number, sco
 }
 
 /** What one stretch of differing columns costs: its edits, and how many positions it counts as. */
-function scoreVariantRange(analysis1: AlleleAnalysis, analysis2: AlleleAnalysis): { edits: number; scoredPositions: number } {
-  if (analysis1.isPureExtension && analysis2.isPureExtension) return { edits: 0, scoredPositions: 0 };
+function scoreVariantRange(analysis1: AlleleAnalysis, analysis2: AlleleAnalysis): { edits: number; gaps: number; scoredPositions: number } {
+  if (analysis1.isPureExtension && analysis2.isPureExtension) return { edits: 0, gaps: 0, scoredPositions: 0 };
   if (analysis1.isPureExtension) {
     const core = analysis2.coreContent;
-    return { edits: core ? 1 : 0, scoredPositions: core ? 1 : 0 };
+    return { edits: core ? 1 : 0, gaps: core ? 1 : 0, scoredPositions: core ? 1 : 0 };
   }
   if (analysis2.isPureExtension) {
     const core = analysis1.coreContent;
-    return { edits: core ? 1 : 0, scoredPositions: core ? 1 : 0 };
+    return { edits: core ? 1 : 0, gaps: core ? 1 : 0, scoredPositions: core ? 1 : 0 };
   }
   const core1 = analysis1.coreContent;
   const core2 = analysis2.coreContent;
-  if (core1 === core2) return { edits: 0, scoredPositions: core1.length };
+  if (core1 === core2) return { edits: 0, gaps: 0, scoredPositions: core1.length };
   const minLen = Math.min(core1.length, core2.length);
   const maxLen = Math.max(core1.length, core2.length);
   let substitutions = 0;
   for (let i = 0; i < minLen; i++) if (!nucleotidesEquivalent(core1[i], core2[i])) substitutions += 1;
   const indel = maxLen > minLen ? 1 : 0;
-  return { edits: substitutions + indel, scoredPositions: minLen + indel };
+  return { edits: substitutions + indel, gaps: indel, scoredPositions: minLen + indel };
 }
 
 export interface AdjustedIdentityScore {
@@ -297,6 +297,21 @@ export function scoreAlignment(seq1Aligned: string, seq2Aligned: string): Adjust
 export function scoreAlignmentAnnotated(seq1Aligned: string, seq2Aligned: string): AdjustedIdentityScore & { scoreAligned: string } {
   const { identity, mismatches, scoredPositions, marks } = scoreAlignmentWith(seq1Aligned, seq2Aligned, true);
   return { identity, mismatches, scoredPositions, scoreAligned: marks.join("") };
+}
+
+/** One stretch of differing columns, and what it costs once repeats are set aside. */
+export interface DifferingStretch {
+  /** The first and the last column. */
+  from: number;
+  to: number;
+  substitutions: number;
+  /** 1 when the two sides are left with different lengths, else 0. */
+  gaps: number;
+}
+
+/** What scoreAlignmentAnnotated's mismatches are made of: their substitutions and gaps add up to it. */
+export function differingStretches(seq1Aligned: string, seq2Aligned: string): DifferingStretch[] {
+  return scoreAlignmentWith(seq1Aligned, seq2Aligned, false).stretches;
 }
 
 const STANDARD_BASES = new Set(["A", "C", "G", "T"]);
@@ -356,7 +371,7 @@ function variantMarks(seq1: string, seq2: string, start: number, end: number, a1
   return marks;
 }
 
-function scoreAlignmentWith(seq1Aligned: string, seq2Aligned: string, annotate: boolean): AdjustedIdentityScore & { marks: string[] } {
+function scoreAlignmentWith(seq1Aligned: string, seq2Aligned: string, annotate: boolean): AdjustedIdentityScore & { marks: string[]; stretches: DifferingStretch[] } {
   if (seq1Aligned.length !== seq2Aligned.length) {
     throw new Error(`Aligned sequences must have same length: seq1=${seq1Aligned.length}, seq2=${seq2Aligned.length}`);
   }
@@ -365,6 +380,7 @@ function scoreAlignmentWith(seq1Aligned: string, seq2Aligned: string, annotate: 
   const [scoringStart, scoringEnd] = findScoringRegion(seq1Aligned, seq2Aligned);
   const ranges = findVariantRanges(seq1Aligned, seq2Aligned, scoringStart, scoringEnd);
   const variantMarksByStart = new Map<number, string[]>();
+  const stretches: DifferingStretch[] = [];
 
   for (const [start, end, leftBound, rightBound] of ranges) {
     const allele1 = extractAllele(seq1Aligned, start, end);
@@ -387,6 +403,7 @@ function scoreAlignmentWith(seq1Aligned: string, seq2Aligned: string, annotate: 
     const analysis2 = analyzeAllele(allele2, leftContext, rightContext);
     const score = scoreVariantRange(analysis1, analysis2);
     edits += score.edits;
+    stretches.push({ from: start, to: end, substitutions: score.edits - score.gaps, gaps: score.gaps });
     scoredPositions += score.scoredPositions;
     if (annotate) variantMarksByStart.set(start, variantMarks(seq1Aligned, seq2Aligned, start, end, analysis1, analysis2));
   }
@@ -421,7 +438,7 @@ function scoreAlignmentWith(seq1Aligned: string, seq2Aligned: string, annotate: 
     }
     for (let q = scoringEnd + 1; q < seq1Aligned.length; q++) marks.push(".");
   }
-  return { identity, mismatches: edits, scoredPositions, marks };
+  return { identity, mismatches: edits, scoredPositions, marks, stretches };
 }
 
 /**

@@ -109,7 +109,7 @@ test("the page reads what Contribute would send (nothing is sent); sending needs
 test("mycomap.org's refusal reaches the page in words: only mycomap.org takes contributions", () => withApp({ "POST /api/contributions": () => ({ status: 423, body: { error: "Contributions are taken only on mycomap.org." } }) }, async ({ url }) => {
   const refused = await request(api(url), { method: "POST", body: { key: MEMBER_KEY, agree: true } });
   assert.equal(refused.status, 502);
-  assert.match(refused.json.error, /^Only mycomap\.org takes contributions: .* \(the dev site and local copies refuse them\)\. Nothing was taken\./);
+  assert.match(refused.json.error, /^Only mycomap\.org takes contributions: .* \(local copies refuse them\)\. Nothing was taken\./);
   assert.equal(refused.json.contribution, null);
 }));
 

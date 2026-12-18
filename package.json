@@ -1,6 +1,6 @@
 {
   "name": "mycomap-validation",
-  "version": "2.1.0",
+  "version": "2.4.0",
   "description": "The rules of MycoMap's DNA-based analysis and auto-validation of fungal records, as code that makes no outside call.",
   "private": true,
   "license": "MIT",
@@ -52,7 +52,10 @@
     "./analysisJobResult": "./src/analysisJobResult.ts",
     "./strayReadPass": "./src/strayReadPass.ts",
     "./crossReadPasses": "./src/crossReadPasses.ts",
-    "./crossReadCase": "./src/crossReadCase.ts"
+    "./fallbackName": "./src/fallbackName.ts",
+    "./fewResults": "./src/fewResults.ts",
+    "./crossReadCase": "./src/crossReadCase.ts",
+    "./queryOrientation": "./src/queryOrientation.ts"
   },
   "files": [
     "src",

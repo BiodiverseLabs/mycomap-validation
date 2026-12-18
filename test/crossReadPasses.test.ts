@@ -11,6 +11,8 @@ import { firstDifference } from "../src/analysisCase";
 import { runCrossReadPasses, type CrossReadPassesPorts, type CrossReadSequence } from "../src/crossReadPasses";
 import { buildCrossReadCase, crossReadCaseArgs, recordingCrossReadPorts, replayCrossReadCase, type CrossReadCase } from "../src/crossReadCase";
 import type { AnalysisJobResult } from "../src/analysisJobResult";
+import { blastResultCountLines } from "../src/fewResults";
+import { contaminantOnlyOutcome } from "../src/analysisVerdictGuards";
 
 const OBS = "obs-1";
 const read = (id: string, ric: number | null, sourceName: string | null = "Russula emetica", observationId = OBS): CrossReadSequence =>
@@ -139,7 +141,7 @@ test("reads that all name the same species are left alone, and so is a record wi
   assert.ok(!same.results["2"].flaggedNonTarget);
   assert.ok(!same.calls.some((c) => c.startsWith("save") || c.startsWith("flags")));
   const one = await run({ reads: [read("1", 25)], results: { "1": summary("1", "Russula emetica", 85) }, saved: { "1": saved("Russula emetica", 85, {}, "pass") } });
-  assert.deepEqual(one.calls, []);
+  assert.deepEqual(one.calls, ["load 1"], "its result counts are looked at, and nothing is written");
 });
 
 test("a family-matching read whose RiC penalty stands is no anchor: nothing is set aside on its word, and nothing is waived", async () => {
@@ -273,6 +275,94 @@ test("a read with no BLAST hits beside a read with a result is non-target: no BL
   // Alone on its record: nothing to compare it with.
   const alone = await run({ reads: [read("2", 4)], results: { "2": summary("2", null, null) }, saved: { "2": saved(null, null, { noBlastHits: true }) } });
   assert.equal(alone.results["2"].flaggedNonTarget, false);
+});
+
+// ── too few BLAST results ──
+
+/** A saved analysis whose Preparation step says how many results each search listed. */
+const counted = (ncbi: number, mycoblast: number, finalSpecies: string | null = null, finalConfidence: number | null = null, over: Record<string, unknown> = {}) =>
+  saved(finalSpecies, finalConfidence, {
+    steps: [{ step: "Preparation", status: "pass", message: "Both NCBI and MycoBLAST results are available", details: [...blastResultCountLines({ ncbi, mycoblast }), "Source species: Helvella (Family: Helvellaceae)"] }],
+    ...over,
+  });
+
+test("a record's only read with 20 results or fewer on NCBI and MycoBLAST together is non-target, and the record is then rejected", async () => {
+  // Sequence 656541 on inat:315634396: NCBI 0, MycoBLAST 2 (itself and one at 94%).
+  const { results, store, calls } = await run({
+    reads: [read("656541", 11, "Helvella")],
+    results: { "656541": summary("656541", null, null, { barcodeGapNeeded: true }) },
+    saved: { "656541": counted(0, 2, null, null, { noBlastHits: true, barcodeGapNeeded: true }) },
+  });
+  const r = results["656541"];
+  assert.deepEqual([r.flaggedNonTarget, r.finalSpecies, r.status, r.barcodeGapNeeded], [true, "Non-Target: Few BLAST hits", "complete", false]);
+  assert.deepEqual([store["656541"].flaggedNonTarget, store["656541"].finalSpecies, store["656541"].barcodeGapNeeded], [true, "Non-Target: Few BLAST hits", false]);
+  assert.deepEqual(steps(store, "656541"), ["Preparation:pass", "Too Few BLAST Results:fail"]);
+  assert.match(store["656541"].steps.at(-1).message, /list 2 results between them \(20 or fewer\)/);
+  assert.deepEqual(calls.filter((c) => c.startsWith("flags ")), ["flags 656541 flags[contaminant]=1"]);
+  assert.equal(contaminantOnlyOutcome([{ result: r }], [r].filter((x) => !x.flaggedNonTarget).length), "reject");
+});
+
+test("the limit is 20 for the two searches together, so one full list is enough to leave a read alone", async () => {
+  const flagged = async (ncbi: number, mycoblast: number) => {
+    const { results, calls } = await run({ reads: [read("1", 20)], results: { "1": summary("1", null, null) }, saved: { "1": counted(ncbi, mycoblast) } });
+    assert.equal(calls.some((c) => c.startsWith("flags ")), results["1"].flaggedNonTarget);
+    return results["1"].flaggedNonTarget;
+  };
+  assert.equal(await flagged(0, 0), true);
+  assert.equal(await flagged(20, 0), true);
+  assert.equal(await flagged(3, 17), true);
+  assert.equal(await flagged(3, 18), false, "21 together");
+  assert.equal(await flagged(0, 50), false, "an empty NCBI answer beside a full MycoBLAST list (Amanita fulva, 541847)");
+  assert.equal(await flagged(100, 0), false, "nothing like it on MycoMap yet, a full NCBI list");
+});
+
+test("a read is only weighed once both searches have been run and read", async () => {
+  const waiting = (details: string[], status = "fail", over: Record<string, unknown> = {}) =>
+    saved(null, null, { steps: [{ step: "Preparation", status, message: "", details }], ...over });
+  for (const [why, analysis] of [
+    ["NCBI not in yet", waiting(["Could not retrieve NCBI BLAST XML data"], "fail", { status: "error" })],
+    ["no Preparation step", saved(null, null)],
+    ["one search's number only", waiting(["MycoBLAST: 2 hits"], "pass")],
+    ["an analysis that ended in an error", counted(0, 2, null, null, { status: "error" })],
+  ] as const) {
+    const { results, calls } = await run({ reads: [read("1", 20)], results: { "1": summary("1", null, null) }, saved: { "1": analysis } });
+    assert.equal(results["1"].flaggedNonTarget, false, why);
+    assert.ok(!calls.some((c) => c.startsWith("flags ") || c.startsWith("save ")), why);
+  }
+});
+
+test("a read with too few results keeps its name behind Non-Target, and never anchors the record's other reads", async () => {
+  // By family read 1 would be the sole anchor (RiC 40) and set read 2 aside; with 4 results it is set aside itself.
+  const mismatch = { step: "Source Record Comparison", status: "fail", message: "", details: [] };
+  const match = { step: "Source Record Comparison", status: "pass", message: "", details: [] };
+  const few = counted(1, 3, "Russula emetica", 30);
+  const full = counted(100, 50, "Mycena galericulata", 60);
+  few.steps.push(match as never);
+  full.steps.push(mismatch as never);
+  const { results } = await run({
+    reads: [read("1", 40), read("2", 30)],
+    results: { "1": summary("1", "Russula emetica", 30), "2": summary("2", "Mycena galericulata", 60) },
+    saved: { "1": few, "2": full },
+  });
+  assert.deepEqual([results["1"].flaggedNonTarget, results["1"].finalSpecies], [true, "Non-Target: Russula emetica"]);
+  assert.deepEqual([results["2"].flaggedNonTarget, results["2"].finalSpecies], [false, "Mycena galericulata"]);
+});
+
+test("eDNA and reads already set aside are not weighed for too few results", async () => {
+  const { results, calls } = await run({
+    reads: [read("edna-7", 20), read("2", 20)],
+    results: { "edna-7": summary("edna-7", "Fungi sp. 'env239'", 40), "2": summary("2", "Contaminant: Candida", null, { flaggedContaminant: true }) },
+    saved: { "edna-7": counted(1, 0, "Fungi sp. 'env239'", 40), "2": counted(1, 0, "Contaminant: Candida", null, { flaggedContaminant: true }) },
+  });
+  assert.equal(results["edna-7"].flaggedNonTarget, false);
+  assert.deepEqual([results["2"].flaggedNonTarget, results["2"].finalSpecies], [false, "Contaminant: Candida"]);
+  assert.ok(!calls.some((c) => c.startsWith("flags ")));
+});
+
+test("a run without the record store's key saves the non-target verdict but sets no flag", async () => {
+  const { store, calls } = await run({ canFlag: false, reads: [read("1", 20)], results: { "1": summary("1", null, null) }, saved: { "1": counted(0, 0) } });
+  assert.equal(store["1"].finalSpecies, "Non-Target: No BLAST hits");
+  assert.ok(!calls.some((c) => c.startsWith("flags ")));
 });
 
 // ── the run ──

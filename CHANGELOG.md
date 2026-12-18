@@ -4,6 +4,109 @@ Every change to a rule gets its own release number. A release that leaves
 every decision the same is a patch; one that changes a decision is a minor or
 major release, and says here which decisions change.
 
+## 2.4.0 (2026-12-17)
+
+Type specimens count in the confidence score, and NCBI records that agree
+count more (Steve, sequence 920835: "Types need to count high"; seven NCBI
+records of one name, none dissenting, "only counted as plus 9").
+
+mycomap.org's auto-validation rules take this release's number from here:
+rules v2.4 (they were v1.4). Steve: "lets move to v2.4 since MycoMap
+validation is released".
+
+Types. `AnalysisPorts.typeEvidence` (optional) is new: once the analysis has a
+species to score, it asks what the Types database says about it for this read,
+leaving out the record's own reads (`TypeEvidence`: the species' closest type,
+and the closest name-bearing type of another species). `typeConfidenceAdjustment`
+turns that into points, shown as a Types line in the score:
+
+- name-bearing types of two or more species at 99.5% or more, within 0.1
+  points of each other at the top: nothing either way, since the barcode does
+  not tell them apart (Steve: "no scoring adjustment if there are multiple
+  matching holotypes"); `TypeEvidence.closestNaming` lists them;
+- else a name-bearing type of another species at 99.5% or more, more than 0.1
+  points closer than every type and record (MycoBLAST or NCBI) of the name:
+  minus 25;
+- else a holotype, epitype or other name-bearing type of the name at 99.5% or
+  more: plus 25;
+- else a type of the name at 99% or more (a paratype, or 99 to 99.5%, where
+  types of two species often tie): plus 10.
+
+A type's plus does not lift a score past the low-identity cap. Not for eDNA.
+A search that fails moves nothing and says so. Without the port, or when it
+answers undefined, the score is made as in 2.3.0, with no Types fields: a case
+recorded before this release, which holds no Types answer, replays with no
+Types line.
+
+NCBI. Agreeing records add up to 25 instead of 14, full at ten records instead
+of 29, and dissent weighs twice: 25 × min(1, log10(n + 1) / log10(11)) × (share
+agreeing)². All of one name: 1 record +7, 3 +14, 5 +19, 7 +22 (was +9), 10 or
+more +25. A split 5 of 10 is +6 (was +3), 16 of 43 is +2 (was +4). NCBI
+disagreeing is scored as before.
+
+The second pass at 99% adds its score up again with the halved base
+(`confidenceTotal`). Before, a total over 100 was held at 100 and the half
+taken off after, which lost points whenever the full base and the bonuses
+passed 100 (20 or more hits at 99%, say). Of the 420 second-pass analyses
+among the latest 5,000 stored, 16 score higher for this alone, one of them
+from under 70 to 70 or more.
+
+Which decisions change: of the 2,920 specimen analyses with an NCBI match among
+the latest 5,000 stored on 2026-12-17 (no low-identity cap), 98 rise from under
+70 to 70 or more on the NCBI change alone, and one falls below 70 (16 of 43
+agreeing). The type rule was not measured on stored analyses (it needs a Types
+search for each): the "Type?" mark, the same rival rule, found a closer type of
+another species on 8 or 9 of 500 named analyses.
+
+## 2.3.0 (2026-12-16)
+
+The second pass at 99% no longer replaces a species the record already goes
+by. When no read got its name at 99.5%, and the record already has a
+species-level name that differs from the DNA's, the record is held for a
+person, whatever the score and whatever MycoMap Vision says (`fallbackName.ts`).
+A genus, a section or a family on the record says nothing against the DNA, and
+one agreeing name is enough to go on. iNaturalist and Mushroom Observer only;
+not MyCoPortal, and not eDNA.
+
+Why: inat:255735966 was named Entoloma sp. 'CA68', a species then known from
+two specimens. Its BLASTs were older than the second one, so nothing matched
+at 99.5%, the second pass took the neighbouring CA37, and that was written
+over the right name.
+
+`RecordDecisionPorts.loadRecordNames` is new and required: the names the
+record goes by now, or null when they can't be read (the record is then left
+as it is). It is asked only when the second pass is all there is, so a case
+recorded before this release replays unchanged unless it is one of those; such
+a case has no answer to it and stops with AnalysisReplayMiss.
+
+Which decisions change: of 1,789 iNaturalist records auto-validated from 2 to
+15 December 2026, 39 would have been held. On 33 of them the other species was
+only the observation's identification; on 6 it was a temporary code or a name
+written in the observation's fields.
+
+The downloadable tool compares with the observer's name in the run's file.
+
+## 2.2.0 (2026-12-15)
+
+A read with too few BLAST results is non-target. When NCBI and MycoBLAST were
+both run and list 20 results or fewer between them, the cross-read passes mark
+the read non-target (`fewResults.ts`), whether or not the record has another
+read. Before, only a read with no MycoBLAST hits but its own was marked, and
+only beside another read with a result, so a record whose only read had two
+hits was left undecided (sequence 656541). With no read left, such a record is
+now rejected. The pass runs before the others, so a read it marks is never the
+anchor the record's other reads are measured against. A read the analysis had
+named keeps the name ("Non-Target: Suillus caerulescens"); one it had not is
+"Non-Target: Few BLAST hits", or "No BLAST hits" for none at all. eDNA is left
+out.
+
+Which decisions change: over the 149,000 analyses stored on 2026-10-07, 445
+specimen sequences have 20 results or fewer. None scored 70 or more, and none
+is the only read of a validated record.
+
+The downloadable tool does not run the cross-read passes, so its answers are
+the same.
+
 ## 2.1.0 (2026-12-10)
 
 The contaminant list can come from the caller. `AnalysisPorts.contaminantNames`

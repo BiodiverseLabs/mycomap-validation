@@ -80,14 +80,25 @@ export function barcodeGapQueryHeader(queryLabel: string | null | undefined): st
  * aligned it, then each hit's aligned part, turned to the query's strand.
  * The same input the BLAST page's Barcode Gap Analysis tab builds. Null when
  * there is nothing to compare (no hit carries an alignment).
+ *
+ * `recordReads`: the record's other reads that are not among the hits, added
+ * whole so the run places them too (2026-12-10: a read sequenced after the
+ * query's MycoBLAST ran is never one of its hits, and was counted as not
+ * clustering with it). A read of the same fungus joins the query's cluster; a
+ * contaminant lands apart and still says the read does not speak for its record.
  */
-export function barcodeGapFasta(queryLabel: string | null | undefined, hits: BlastHit[]): { fasta: string; queryHeader: string; sequences: number } | null {
+export function barcodeGapFasta(
+  queryLabel: string | null | undefined,
+  hits: BlastHit[],
+  recordReads: Array<{ id: string; bases: string }> = [],
+): { fasta: string; queryHeader: string; sequences: number } | null {
   const first = hits[0]?.hsps[0];
   if (!first?.qseq) return null;
   const queryHeader = barcodeGapQueryHeader(queryLabel);
   const lines: string[] = [`>${queryHeader} | Query sequence`];
   wrap(lines, first.qseq.replace(/-/g, ""));
   let sequences = 1;
+  const placed = new Set<string>();
   for (const hit of hits) {
     const hsp = hit.hsps[0];
     if (!hsp?.hseq || !hit.accession) continue;
@@ -95,9 +106,72 @@ export function barcodeGapFasta(queryLabel: string | null | undefined, hits: Bla
     const aligned = hsp.hseq.replace(/-/g, "");
     lines.push(`>${hit.accession}${minus ? " [RC]" : ""} | hit #${hit.num}`);
     wrap(lines, minus ? reverseComplement(aligned) : aligned);
+    placed.add(String(hit.accession));
+    sequences++;
+  }
+  for (const read of recordReads) {
+    const bases = String(read.bases ?? "").replace(/[^ACGTRYSWKMBDHVN]/gi, "").toUpperCase();
+    if (!read.id || !bases || placed.has(read.id)) continue;
+    lines.push(`>${read.id} | record read`);
+    wrap(lines, bases);
+    placed.add(read.id);
     sequences++;
   }
   return sequences < 2 ? null : { fasta: lines.join("\n"), queryHeader, sequences };
+}
+
+/**
+ * The barcode gap tool's input from whole reads, for a search that gave no
+ * alignments (tracker #677: MycoBLAST searched again now through .com's batch
+ * door, which answers hit ids and identities only). The query first, then each
+ * hit, whole, as `barcodeGapFasta` adds a record's reads. Null when there is
+ * nothing to compare.
+ */
+export function wholeReadsGapFasta(
+  queryLabel: string | null | undefined,
+  queryBases: string,
+  reads: Array<{ id: string; bases: string }>,
+): { fasta: string; queryHeader: string; sequences: number } | null {
+  const clean = (bases: string) => String(bases ?? "").replace(/[^ACGTRYSWKMBDHVN]/gi, "").toUpperCase();
+  const query = clean(queryBases);
+  if (!query) return null;
+  const queryHeader = barcodeGapQueryHeader(queryLabel);
+  const lines: string[] = [`>${queryHeader} | Query sequence`];
+  wrap(lines, query);
+  let sequences = 1;
+  const placed = new Set<string>();
+  for (const read of reads) {
+    const bases = clean(read.bases);
+    if (!read.id || !bases || placed.has(read.id)) continue;
+    lines.push(`>${read.id} | MycoBLAST hit`);
+    wrap(lines, bases);
+    placed.add(read.id);
+    sequences++;
+  }
+  return sequences < 2 ? null : { fasta: lines.join("\n"), queryHeader, sequences };
+}
+
+/**
+ * Which of the record's other reads that are not among the hits the barcode
+ * gap run can place (2026-12-10): one of the query's locus with bases. A read
+ * of another locus (LSU, EF1, RPB2, SSU: an empty locus is ITS) could never
+ * cluster with the query, and one with no bases cannot be compared: both are
+ * left out of the check and listed, and neither stops a name.
+ */
+export function readsToPlace(input: {
+  ownLocus: string | null | undefined;
+  reads: Array<{ id: string; locus: string | null | undefined; bases: string | null | undefined }>;
+}): { place: Array<{ id: string; bases: string }>; notCompared: string[] } {
+  const locusOf = (locus: string | null | undefined) => String(locus ?? "").trim().toUpperCase() || "ITS";
+  const own = locusOf(input.ownLocus);
+  const place: Array<{ id: string; bases: string }> = [];
+  const notCompared: string[] = [];
+  for (const read of input.reads) {
+    const bases = String(read.bases ?? "").trim();
+    if (locusOf(read.locus) === own && bases.length > 0) place.push({ id: read.id, bases });
+    else notCompared.push(read.id);
+  }
+  return { place, notCompared };
 }
 
 /** The part of the barcode gap tool's answer the rule reads. */
@@ -121,6 +195,53 @@ export function queryClusterAccessions(gap: BarcodeGapClusters | null | undefine
   if (!ids) return null;
   const members = ids.map((id) => String(id)).filter((id) => id !== "" && !id.startsWith("Query_"));
   return [...new Set(members)];
+}
+
+// ── a read that stands apart inside its cluster (Steve, 2026-12-15, sequence 811906) ──
+//
+// The barcode gap tool picks the widest gap and lumps up to 2% into one
+// cluster. 811906 (Arrhenia) was 98.6-98.8% to all 21 other reads of its
+// cluster, which are within 0.5% of each other; the gap reported was to the
+// next cluster at 95.5%, so the cluster's validated name was suggested for a
+// read that matches none of its members.
+
+/** A read whose closest cluster mate is under this identity is not shown to be that species, percent. */
+export const STANDS_APART_IDENTITY = 99;
+/** A consensus of fewer reads than this may differ by sequencing error alone: no name comes from its standing apart. */
+export const STANDS_APART_MIN_READS = 5;
+
+export interface StandsApart {
+  /** The closest other read of the cluster, percent identity (MycoBLAST-adjusted). */
+  closest: number;
+  /** The other reads' lowest identity to their own centre, percent. */
+  others: number;
+  /** How many other reads the cluster holds. */
+  mates: number;
+}
+
+/**
+ * Whether the query stands apart from the rest of its cluster: no mate at
+ * STANDS_APART_IDENTITY or more, while the mates all reach it to their own
+ * centre (the tool's medoid). `ownIds` are the record's own reads, which are
+ * not mates; one of them close to the centre means the query is the odd read,
+ * not the record. Null when it does not, or when that cannot be told: fewer
+ * than two mates, no centre among them, or an identity missing.
+ */
+export function readStandsApart(gap: { analyze_output?: any } | null | undefined, ownIds: Iterable<string>): StandsApart | null {
+  const rows: any[] = Array.isArray(gap?.analyze_output?.sequences) ? gap!.analyze_output.sequences : [];
+  const own = new Set([...ownIds].map(String));
+  const centre = String(gap?.analyze_output?.summary?.medoid_id ?? "");
+  const members = rows.filter((row) => row?.in_query_cluster === true && !String(row.id).startsWith("Query_"));
+  const mates = members.filter((row) => !own.has(String(row.id)));
+  if (mates.length < 2 || !mates.some((row) => String(row.id) === centre)) return null;
+  const toQuery = mates.map((row) => row.identity_to_query_normalized);
+  const toCentre = mates.map((row) => row.identity_to_medoid_normalized);
+  if (![...toQuery, ...toCentre].every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+  const closest = Math.max(...toQuery);
+  const others = Math.min(...toCentre);
+  if (closest >= STANDS_APART_IDENTITY || others < STANDS_APART_IDENTITY) return null;
+  const ownNear = members.some((row) => own.has(String(row.id)) && !(row.identity_to_medoid_normalized < STANDS_APART_IDENTITY));
+  return ownNear ? null : { closest, others, mates: mates.length };
 }
 
 /** The record a MycoMap sequence belongs to, as "platform:id"; null for a sequence with no record. */
@@ -488,7 +609,8 @@ export type ExistingNameRefusal =
  *   3. the cluster's unvalidated MycoMap records do not mostly carry another species;
  *   4. no hit carrying the name sits below 98.5% (a name on distant sequences may
  *      cover more than one species);
- *   5. its family is not another from the record's, when both are known.
+ *   5. its family is not another from the record's, when both are known;
+ *   6. its closest hit reaches `minIdentity`, when one is given (a read that stands apart from its cluster).
  */
 export function existingSpeciesName(input: {
   pool: NameVoteHit[];
@@ -496,6 +618,7 @@ export function existingSpeciesName(input: {
   sharedNames: Array<string | null>;
   recordFamily?: string | null;
   nameFamily?: string | null;
+  minIdentity?: number;
 }): { suggestion: ExistingNameSuggestion; refusal: null } | { suggestion: null; refusal: ExistingNameRefusal } {
   const refuse = (refusal: ExistingNameRefusal) => ({ suggestion: null, refusal }) as const;
   const g = input.genbank;
@@ -518,6 +641,7 @@ export function existingSpeciesName(input: {
   if (recordFamily && nameFamily && recordFamily !== nameFamily) return refuse("family_differs");
 
   const nameIdentity = Math.max(...named.map((hit) => hit.identity));
+  if (input.minIdentity !== undefined && nameIdentity < input.minIdentity) return refuse("name_on_distant_sequence");
   const others = input.pool.filter((hit) => isRealBinomial(hit.name) && !isName(hit.name)).sort((a, b) => b.identity - a.identity);
   const closestOther = others[0];
   const rival = closestOther && nameIdentity - closestOther.identity <= EXISTING_NAME_RIVAL_WINDOW + 1e-9

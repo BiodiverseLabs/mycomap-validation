@@ -7,7 +7,7 @@
 // is refused.
 import { runDeterministicAnalysis, type AnalysisPorts } from "./analysis";
 import { AnalysisReplayMiss, stableStringify, type AnalysisCase, type AnalysisCaseCalls } from "./analysisCase";
-import { type AnalysisResult } from "./analysisRules";
+import { type AnalysisResult, type TypeEvidence } from "./analysisRules";
 
 /** What one analysis was asked, as a case keeps it: no key, and whether each BLAST result existed, not where. */
 export interface AnalysisCaseArgs {
@@ -63,6 +63,8 @@ export function portsFromCase(calls: AnalysisCaseCalls, logger: ReplayLogger = s
     family: async (name, expectedRank) => answer("family", [name, expectedRank ?? null]),
     // A case recorded before the list was handed in has no answer here: the run then uses the engine's own list, as it did.
     ...(answers.has("contaminantNames") ? { contaminantNames: async () => answer<string[]>("contaminantNames", []) } : {}),
+    // A case recorded before engine 2.4.0 has no Types answers: its score then has no Types line, as it did not.
+    ...(answers.has("typeEvidence") ? { typeEvidence: async (sequenceId: string, species: string, ownSequenceIds: string[]) => answer<TypeEvidence | null>("typeEvidence", [sequenceId, species, ownSequenceIds]) } : {}),
     // A replay keeps nothing.
     saveInterimResult: async () => undefined,
     logger,

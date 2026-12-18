@@ -15,17 +15,19 @@
 // in `ports.edna` (EdnaDatabaseOperations), which only the server hands in;
 // the analysis holds no database of its own. A specimen analysis needs nothing
 // from the server at all: caseReplay.ts runs one from a recorded case alone.
-import { ADJUSTED_IDENTITY_THRESHOLD, type AnalysisResult, type AnalysisStepResult, BACTERIAL_QUERY_COVERAGE_THRESHOLD, BAD_COVERAGE_MAJORITY, type BlastEvidence, type BlastHit, CHIMERA_LENGTH_THRESHOLD, COMBINED_COVERAGE_THRESHOLD, CONTAMINANT_FLAG_THRESHOLD, CONTAMINANT_SKIP_THRESHOLD, EDNA_ADJUSTED_IDENTITY_THRESHOLD, EDNA_LOW_IDENTITY_CHECK_THRESHOLD, EDNA_SECONDARY_IDENTITY_THRESHOLD, type GenBankRecord, type IterativeConsensusResult, LOW_IDENTITY_CHECK_THRESHOLD, MIN_VALIDATED_HITS, type ParsedBlastResult, QC_SC_RATIO_THRESHOLD, QUERY_COVERAGE_THRESHOLD, REGULAR_CONSENSUS_TIERS, SECONDARY_IDENTITY_THRESHOLD, SPECIES_CONSENSUS_THRESHOLD, type SequenceRecord, buildPassingObservationRangeContext, calculateQueryCover, calculateSubjectCover, computeConfidenceScore, extractGenus, extractPlatformObsRef, extractSpeciesName, findSequenceRecordForHit, formatTierAttempts, getBinomialSpeciesNameFromHit, getHitSourceKey, getSpeciesNameFromHit, groupByNormalizedName, isConsensusVoteName, isContaminantFlag, isExcludedReference, isHitValidated, isInfraspecificRank, isSupragenericRank, isTrashReference, isValidTaxonomicName, iterativeBinomialConsensus, likelyContaminantNameFromNcbi, localConsensusEntries, noteContaminantLikelyName } from "./analysisRules";
+import { ADJUSTED_IDENTITY_THRESHOLD, type AnalysisResult, type AnalysisStepResult, BACTERIAL_QUERY_COVERAGE_THRESHOLD, BAD_COVERAGE_MAJORITY, type BlastEvidence, type BlastHit, CHIMERA_LENGTH_THRESHOLD, COMBINED_COVERAGE_THRESHOLD, CONTAMINANT_FLAG_THRESHOLD, CONTAMINANT_SKIP_THRESHOLD, EDNA_ADJUSTED_IDENTITY_THRESHOLD, EDNA_LOW_IDENTITY_CHECK_THRESHOLD, EDNA_SECONDARY_IDENTITY_THRESHOLD, type GenBankRecord, type IterativeConsensusResult, LOW_IDENTITY_CHECK_THRESHOLD, MIN_VALIDATED_HITS, type ParsedBlastResult, QC_SC_RATIO_THRESHOLD, QUERY_COVERAGE_THRESHOLD, REGULAR_CONSENSUS_TIERS, SECONDARY_IDENTITY_THRESHOLD, SPECIES_CONSENSUS_THRESHOLD, type SequenceRecord, type TypeEvidence, buildPassingObservationRangeContext, calculateQueryCover, calculateSubjectCover, computeConfidenceScore, confidenceTotal, extractGenus, extractPlatformObsRef, extractSpeciesName, findSequenceRecordForHit, formatTierAttempts, getBinomialSpeciesNameFromHit, getHitSourceKey, getSpeciesNameFromHit, groupByNormalizedName, isConsensusVoteName, isContaminantFlag, isExcludedReference, isHitValidated, isInfraspecificRank, isSupragenericRank, isTrashReference, isValidTaxonomicName, iterativeBinomialConsensus, likelyContaminantNameFromNcbi, localConsensusEntries, noteContaminantLikelyName } from "./analysisRules";
 import { CONTAMINANT_GENERA } from "./contaminantGenera";
 import { setDeterministicCurationRecommendations } from "./curationRules";
 import { type AmpliconFamily, chimeraLengthCeilingBp } from "./ednaAmplicon";
 import { meetsEdnaCoverageThreshold, qualifyingEnvBlastHits } from "./ednaHitRules";
 import { type FamilyResolution, formatFamilyResolution } from "./familyTypes";
+import { blastResultCountLines } from "./fewResults";
 import { genbankFamilyCheck, genbankLikelyNameApplies } from "./genbankLikelyName";
 import { isBetweenFamilyAndGenusRank } from "./infragenericNames";
 import { isBinomialName, isEnvCodeName, isRealBinomial, isUnculturedName, speciesNamesMatch } from "./speciesNames";
 import { countSpecimens, oneVotePerSpecimen, specimenVoteNote, validatedHitPhrase } from "./specimenVotes";
 import { isUsableTaxonName } from "./taxonNames";
+import { AnalysisReplayMiss } from "./analysisCase";
 
 /** A record's name read whole, as the analysis takes it; `indexed` is set when the fungal-names index completed it. */
 export interface RecordNameAnswer {
@@ -60,6 +62,14 @@ export interface AnalysisPorts {
    * Without it the analysis uses the list the engine ships.
    */
   contaminantNames?(): Promise<string[]>;
+  /**
+   * What a search of the Types database says about `species` for this read
+   * (TypeEvidence). `ownSequenceIds` are the reads of the record itself, which
+   * are no evidence for it. Without the port (a replay of a case recorded
+   * before engine 2.4.0, or a caller with no Types database), or when it
+   * answers undefined, the types move nothing and the score has no Types line.
+   */
+  typeEvidence?(sequenceId: string, species: string, ownSequenceIds: string[]): Promise<TypeEvidence | null | undefined>;
   /** Keeps a result part-way (the chimera exits do this themselves). */
   saveInterimResult(sequenceId: string, result: AnalysisResult): Promise<unknown>;
   /** Where the analysis reports what it is doing; the server hands in its console. */
@@ -152,6 +162,47 @@ export interface EdnaOperations extends EdnaDatabaseOperations {
     renameEdnaSpeciesId: (opts: any) => Promise<any>;
     setVariantEdnaSpeciesId: (opts: any) => Promise<any>;
   }>;
+}
+
+/**
+ * Asks the Types database about the species being scored (engine 2.4.0).
+ * Never for eDNA, and not at all without the port. A failed search moves
+ * nothing and says so; a replay that lacks the answer still stops.
+ */
+async function askTypeEvidence(ports: AnalysisPorts, sequenceId: string, species: string, ownSequenceIds: Set<string>, isEdna: boolean): Promise<TypeEvidence | null | undefined> {
+  if (isEdna || !ports.typeEvidence) return undefined;
+  try {
+    return await ports.typeEvidence(sequenceId, species, [...ownSequenceIds].sort());
+  } catch (err: any) {
+    if (err instanceof AnalysisReplayMiss) throw err;
+    ports.logger.warn(`[BatchAnalysis] Seq ${sequenceId}: Types search failed: ${err?.message ?? err}`);
+    return { searched: false, own: null, rival: null, note: "the search failed" };
+  }
+}
+
+/** The closest record, MycoBLAST or NCBI, that carries `species`: what a rival type has to beat. */
+function bestIdentityCarrying(
+  species: string,
+  localHits: Array<{ adjustedIdentity: number; speciesName: string | null }>,
+  ncbiHits: BlastHit[],
+  ncbiAdjusted: Record<number, number>,
+  genbankMap: Record<string, GenBankRecord>,
+): number | null {
+  let best: number | null = null;
+  const take = (identity: number | undefined) => { if (typeof identity === "number" && identity > 0 && (best === null || identity > best)) best = identity; };
+  for (const hit of localHits) if (hit.speciesName && speciesNamesMatch(hit.speciesName, species)) take(hit.adjustedIdentity);
+  for (const hit of ncbiHits) {
+    const meta = genbankMap[hit.accession];
+    const name = (meta?.scientificName || meta?.organism || null) ?? extractSpeciesName(hit.def);
+    if (name && speciesNamesMatch(name, species)) take(ncbiAdjusted[hit.num]);
+  }
+  return best;
+}
+
+/** The Types line of a confidence step; none when the types were not asked. */
+function typeDetailLines(breakdown: { typeAdjustment?: number; typeReason?: string }): string[] {
+  if (breakdown.typeAdjustment === undefined) return [];
+  return [`Types: ${breakdown.typeAdjustment > 0 ? "+" : ""}${breakdown.typeAdjustment}% (${breakdown.typeReason})`];
 }
 
 /** What the run had in hand, for the look-up made after it finishes (genbankLikelyName.ts). */
@@ -503,8 +554,7 @@ async function runAnalysisSteps(
     status: "pass",
     message: "Both NCBI and MycoBLAST results are available",
     details: [
-      `NCBI: ${ncbiResult.hits.length} hits`,
-      `MycoBLAST: ${localResult.hits.length} hits`,
+      ...blastResultCountLines({ ncbi: ncbiResult.hits.length, mycoblast: localResult.hits.length }),
       ...(isEdnaSequence
         ? ["eDNA variant - no source specimen species"]
         : sourceDisplayName
@@ -740,6 +790,8 @@ async function runAnalysisSteps(
   // ===== Determine query sequence source key for same-specimen exclusion =====
   let querySourceKey: string | null = null;
   let sameSpecimenSkipCount = 0;
+  /** The record's own reads, which the Types database may hold: no evidence for themselves. */
+  const ownSequenceIds = new Set<string>([String(sequenceId)]);
   if (sequenceId && localResult) {
     for (const hit of localResult.hits) {
       const seqRecord = findSequenceRecordForHit(hit, sequenceMap);
@@ -785,9 +837,9 @@ async function runAnalysisSteps(
 
     if (querySourceKey) {
       const isOrigin = String(seqRecord?.id) === String(sequenceId);
-      if (isOrigin) { sameSpecimenSkipCount++; continue; }
+      if (isOrigin) { sameSpecimenSkipCount++; if (seqRecord?.id != null) ownSequenceIds.add(String(seqRecord.id)); continue; }
       const hitSourceKey = getHitSourceKey(hit, seqRecord || null);
-      if (hitSourceKey && hitSourceKey === querySourceKey) { sameSpecimenSkipCount++; continue; }
+      if (hitSourceKey && hitSourceKey === querySourceKey) { sameSpecimenSkipCount++; if (seqRecord?.id != null) ownSequenceIds.add(String(seqRecord.id)); continue; }
     }
 
     const adjIdentity = localAdjustedMap[hit.num];
@@ -2535,6 +2587,8 @@ async function runAnalysisSteps(
       ncbiQualifiedHitCount: ncbiQualifiedHits.length,
       envBlastReplicationParam: envBlastReplication,
       isUnculturedOnly,
+      typeEvidence: await askTypeEvidence(ports, sequenceId, result.finalSpecies, ownSequenceIds, isEdnaSequence),
+      bestRecordIdentity: bestIdentityCarrying(result.finalSpecies, validatedHits, ncbiResult.hits, ncbiAdjustedMap, genbankMap),
     });
 
     result.confidenceBreakdown = breakdown;
@@ -2553,6 +2607,7 @@ async function runAnalysisSteps(
       ...(lowIdExcludedByValidation > 0 ? [`(${lowIdExcludedByValidation} low-ID MycoBLAST hit${lowIdExcludedByValidation !== 1 ? 's' : ''} excluded - observation not validated)`] : []),
       ...(isEdnaSequence ? [`envBLAST replication: +${breakdown.envBlastReplicationBonus}% (${breakdown.envBlastReplicationReason})`] : []),
       ...(breakdown.unculturedPenalty > 0 ? [`Uncultured: -${breakdown.unculturedPenalty}% (${breakdown.unculturedPenaltyReason})`] : []),
+      ...typeDetailLines(breakdown),
     ];
     if (breakdown.capApplied && breakdown.capReason) {
       confidenceDetails.push(`Cap applied: ${breakdown.capReason}`);
@@ -2924,13 +2979,15 @@ async function runAnalysisSteps(
       isEdna: isEdnaSequence,
       ncbiQualifiedHitCount: sec99NcbiQualified.length,
       envBlastReplicationParam: envBlastReplication,
+      typeEvidence: await askTypeEvidence(ports, sequenceId, sec99LocalConsensus, ownSequenceIds, isEdnaSequence),
+      bestRecordIdentity: bestIdentityCarrying(sec99LocalConsensus, sec99ValidatedHits, ncbiResult.hits, ncbiAdjustedMap, genbankMap),
     });
 
     const originalBase = sec99Breakdown.baseScore;
     sec99Breakdown.baseScore = Math.round(originalBase / 2);
     sec99Breakdown.baseReason = `${validatedHitPhrase(sec99ValidatedHitCount, sec99ValidatedHits.length)} at >= ${effectiveSecondaryThreshold}% identity (halved: secondary threshold)`;
-    const baseDelta = originalBase - sec99Breakdown.baseScore;
-    sec99Breakdown.finalScore = Math.max(0, Math.min(100, sec99Breakdown.finalScore - baseDelta));
+    // Added up again with the halved base: taking the half off a total already held at 100 lost points (engine 2.4.0).
+    sec99Breakdown.finalScore = confidenceTotal(sec99Breakdown);
 
     result.confidenceBreakdown = sec99Breakdown;
     result.finalConfidence = sec99Breakdown.finalScore;
@@ -2946,6 +3003,7 @@ async function runAnalysisSteps(
       `Low-ID penalty: ${sec99Breakdown.lowIdentityPenalty > 0 ? '-' : ''}${sec99Breakdown.lowIdentityPenalty}% (${sec99Breakdown.lowIdentityReason})`,
       ...(sec99LowIdExcludedByHighId > 0 ? [`(${sec99LowIdExcludedByHighId} low-ID MycoBLAST hit${sec99LowIdExcludedByHighId !== 1 ? 's' : ''} excluded - specimen also has high-ID hit)`] : []),
       ...(sec99LowIdExcludedByValidation > 0 ? [`(${sec99LowIdExcludedByValidation} low-ID MycoBLAST hit${sec99LowIdExcludedByValidation !== 1 ? 's' : ''} excluded - observation not validated)`] : []),
+      ...typeDetailLines(sec99Breakdown),
     ];
     if (sec99Breakdown.capApplied && sec99Breakdown.capReason) {
       sec99ConfidenceDetails.push(`Cap applied: ${sec99Breakdown.capReason}`);

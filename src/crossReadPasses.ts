@@ -3,6 +3,8 @@
  * the batch analysis applies across one record's reads once each read has
  * been analysed on its own. They change what the record's reads came to:
  *
+ *   - too few BLAST results: a read NCBI and MycoBLAST list 20 results or
+ *     fewer for, even the record's only read (fewResults.ts);
  *   - cross-sequence non-target detection (reads of another family than the
  *     record, with a low RiC, beside one that matches);
  *   - cross-sequence confidence dominance (a species held at a high
@@ -23,6 +25,7 @@
 import type { AnalysisResult } from "./analysisRules";
 import type { RecordReadSummary } from "./strayRead";
 import type { AnalysisJobResult } from "./analysisJobResult";
+import { blastResultCountsOf, fewResultsName, fewResultsStep, hasTooFewBlastResults } from "./fewResults";
 import { flagStrayReads, type StrayReadPassDeps } from "./strayReadPass";
 
 /** A read of the run, as the passes see it. */
@@ -72,11 +75,7 @@ export async function runCrossReadPasses(input: CrossReadPassesInput, ports: Cro
   const sequencesToAnalyze = input.reads;
   const apiKey = input.canFlagSequences;
 
-  // ===== CROSS-SEQUENCE NON-TARGET DETECTION =====
-  // Group sequences by observation and detect non-target sequences:
-  // If multiple sequences have different species names, and one matches
-  // the source family with no Low RiC while others have Low RiC and don't
-  // match family, flag the Low RiC/family-mismatch ones as non-target.
+  // The run's reads, grouped by observation.
   const obsByObs = new Map<string, Array<{ seqId: string; ric: number | null; sourceName: string | null }>>();
   for (const seq of sequencesToAnalyze) {
     if (!seq.observationId) continue;
@@ -85,6 +84,61 @@ export async function runCrossReadPasses(input: CrossReadPassesInput, ports: Cro
     obsByObs.set(seq.observationId, arr);
   }
 
+  // ===== TOO FEW BLAST RESULTS =====
+  // 2026-12-15 (sequence 656541): NCBI and MycoBLAST were both run and list 20
+  // results or fewer between them. Unlike the passes below it needs no other
+  // read to compare with, so a record's only read can be set aside, and the
+  // record is then rejected as having no target sequence. It runs first, so such
+  // a read is never the one the others are measured against. eDNA is left out:
+  // its organisms often have few relatives in either database.
+  for (const [obsId, obsSeqs] of obsByObs) {
+    ports.checkAborted();
+    const weighed = obsSeqs.filter(s => {
+      const r = job.results[s.seqId];
+      return r && !r.flaggedContaminant && !r.flaggedNonTarget && !s.seqId.startsWith("edna-");
+    });
+    if (weighed.length === 0) continue;
+    const savedRows = await ports.loadSavedResults(weighed.map(s => s.seqId));
+
+    for (const s of weighed) {
+      const r = job.results[s.seqId];
+      const fullResult = savedRows.find(row => row.sampleId === s.seqId)?.resultData as AnalysisResult | undefined;
+      const counts = blastResultCountsOf(fullResult);
+      if (!fullResult || fullResult.status !== "complete" || !hasTooFewBlastResults(counts)) continue;
+
+      ports.info(`[BatchAnalysis] Job ${jobId}: Obs ${obsId} - Too few BLAST results: seq ${s.seqId} (NCBI ${counts.ncbi}, MycoBLAST ${counts.mycoblast}, species=${r.finalSpecies ?? 'null'}, RiC=${s.ric})`);
+
+      const name = fewResultsName(fullResult.finalSpecies, counts);
+      r.flaggedNonTarget = true;
+      r.finalSpecies = name;
+      r.status = "complete";
+      r.barcodeGapNeeded = false;
+      fullResult.flaggedNonTarget = true;
+      fullResult.finalSpecies = name;
+      fullResult.barcodeGapNeeded = false;
+      fullResult.steps.push(fewResultsStep(counts));
+      await ports.saveResult(s.seqId, fullResult);
+
+      try {
+        if (apiKey) {
+          const flagResponse = await ports.postSequenceFlags(s.seqId, `flags[contaminant]=1`);
+          if (flagResponse.ok) {
+            ports.info(`[BatchAnalysis] Job ${jobId}: Auto-flagged sequence ${s.seqId} as non-target (too few BLAST results, obs ${obsId})`);
+          } else {
+            ports.error(`[BatchAnalysis] Job ${jobId}: Failed to auto-flag too-few-results non-target ${s.seqId}:`, await flagResponse.text());
+          }
+        }
+      } catch (flagError) {
+        ports.error(`[BatchAnalysis] Job ${jobId}: Error auto-flagging too-few-results non-target ${s.seqId}:`, flagError);
+      }
+    }
+  }
+
+  // ===== CROSS-SEQUENCE NON-TARGET DETECTION =====
+  // Detect non-target sequences within an observation:
+  // If multiple sequences have different species names, and one matches
+  // the source family with no Low RiC while others have Low RiC and don't
+  // match family, flag the Low RiC/family-mismatch ones as non-target.
   for (const [obsId, obsSeqs] of obsByObs) {
     ports.checkAborted();
     if (obsSeqs.length < 2) continue;

@@ -23,7 +23,7 @@ here to read:
 [What it decides](#what-it-decides) says what they do in plain words, and the
 [worked examples](#worked-examples) run them on small, ready-made inputs.
 
-**Version 2.1.0.** It holds MycoMap's auto-validation rules v1.4, the
+**Version 2.4.0.** It holds MycoMap's auto-validation rules v1.4, the
 same code mycomap.org runs today. The tool's commands: `init` sets up MycoMap's and GenBank's
 databases and BLAST+ in one step, `run` names the sequences in a FASTA file on
 your own computer and decides each record as auto-validation would, and `ui`
@@ -40,11 +40,11 @@ full further down, in [Naming your own sequences](#naming-your-own-sequences).
 
 1. **Install the tool** with one line. On Windows, in PowerShell:
    ```powershell
-   irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.ps1 | iex
+   irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.4.0/install.ps1 | iex
    ```
    On a Mac or Linux, in Terminal:
    ```bash
-   curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.sh | sh
+   curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.4.0/install.sh | sh
    ```
 2. **Set it up, once.** The installer then runs `mycomap-validation init`,
    which downloads BLAST+ and MycoMap's and GenBank's reference databases. It
@@ -116,13 +116,27 @@ For each sequence of a specimen, in order:
    confidence halved.
 3. **What does GenBank say?** NCBI's hits are checked alongside: they catch
    contaminants, their top species is reported, and agreeing or disagreeing
-   with MycoMap's name raises or lowers the confidence score. On their own
-   they do not name a specimen (see [Questions](#questions)).
-4. **Is one species clear?** If it is, that is the DNA name, with a confidence
+   with MycoMap's name raises or lowers the confidence score: up to 25 points
+   when ten or more all agree, much less when some name another species. On
+   their own they do not name a specimen (see [Questions](#questions)).
+4. **Do type specimens agree?** On mycomap.org each read is also searched
+   against the sequences of type specimens, the specimens names were
+   described from. A type that bears the DNA's name (a holotype, epitype or
+   neotype) at 99.5% or more adds 25 to the confidence, and a lesser type of
+   the species adds 10. A name-bearing type of another species clearly closer
+   than anything of the DNA's name takes 25 off. When the types of two
+   species match equally well, the barcode cannot tell them apart and the
+   types count for nothing. Like the DNA's other evidence, types never choose
+   the name. **The tool has no database of type sequences, so its scores have
+   no type points**: the same read can score up to 25 lower here than on
+   mycomap.org, or 25 higher when another species' type is closer. The rules
+   take type evidence from whoever calls them (`AnalysisPorts.typeEvidence`),
+   so a program with its own type sequences can supply it.
+5. **Is one species clear?** If it is, that is the DNA name, with a confidence
    score. If no species is clear at 99.5%, it tries again at 99%. If it still
    cannot choose, it says a barcode gap check is needed: the species are too
    close for this region to tell apart.
-5. **Does it fit the record?** The DNA name's family is compared with the
+6. **Does it fit the record?** The DNA name's family is compared with the
    family of the name on the record.
 
 Then, for the record as a whole: the reads of one specimen are weighed
@@ -452,7 +466,7 @@ Hits:          3 MycoMap, 5 NCBI
 Identity used: MycoMap 3 adjusted; NCBI 5 adjusted
 
 DNA name:      Trametes versicolor
-Confidence:    97%
+Confidence:    100%
 Flags:         none
 
 Steps:
@@ -465,7 +479,7 @@ Steps:
   ✓ MycoBLAST Low-Identity Name Check: "Trametes versicolor" not found below 98.5% adjusted identity
   ✓ NCBI Species Consensus: NCBI top species: Trametes versicolor (5/5 at >= 99.5% adjusted identity)
   ✓ Source Record Comparison: Families match: Polyporaceae
-  ✓ Confidence Scoring: Confidence: 97% for "Trametes versicolor"
+  ✓ Confidence Scoring: Confidence: 100% for "Trametes versicolor"
 ```
 
 To see what plain identity alone would give, add `--identity plain`. This is a
@@ -699,13 +713,13 @@ You need nothing else installed. On **Windows**, open PowerShell (Start menu,
 type `powershell`, press Enter) and paste this line:
 
 ```powershell
-irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.ps1 | iex
+irm https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.4.0/install.ps1 | iex
 ```
 
 On a **Mac** (Terminal, in Applications > Utilities) or **Linux**:
 
 ```bash
-curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.1.0/install.sh | sh
+curl -fsSL https://github.com/BiodiverseLabs/mycomap-validation/releases/download/v2.4.0/install.sh | sh
 ```
 
 It says what it does as it goes:
@@ -750,15 +764,15 @@ Each download holds the tool and the Node.js it runs on.
 
    | Computer | File |
    |---|---|
-   | Windows (also Windows on ARM) | `mycomap-validation-2.1.0-windows-x64.zip` |
-   | Mac with Apple silicon (M1 or later) | `mycomap-validation-2.1.0-macos-arm64.zip` |
-   | Mac with an Intel processor | `mycomap-validation-2.1.0-macos-x64.zip` |
-   | Linux on Intel or AMD | `mycomap-validation-2.1.0-linux-x64.zip` |
-   | Linux on ARM | `mycomap-validation-2.1.0-linux-arm64.zip` |
+   | Windows (also Windows on ARM) | `mycomap-validation-2.4.0-windows-x64.zip` |
+   | Mac with Apple silicon (M1 or later) | `mycomap-validation-2.4.0-macos-arm64.zip` |
+   | Mac with an Intel processor | `mycomap-validation-2.4.0-macos-x64.zip` |
+   | Linux on Intel or AMD | `mycomap-validation-2.4.0-linux-x64.zip` |
+   | Linux on ARM | `mycomap-validation-2.4.0-linux-arm64.zip` |
 
    (On a Mac, Apple menu > About This Mac says which chip it has.)
 2. **Unzip it**: double-click the file (on Windows: right-click it, then
-   "Extract All…"). You get a folder, `mycomap-validation-2.1.0-…`, that
+   "Extract All…"). You get a folder, `mycomap-validation-2.4.0-…`, that
    you can keep anywhere.
 3. **Open a terminal in that folder.** Windows: open the folder, right-click an
    empty part of it and choose "Open in Terminal". Mac: open Terminal (in
@@ -1456,7 +1470,9 @@ for plain Node comes with the command-line tool.
 | `newNameSuggestion.ts` | A new provisional name for a record nothing validated names, or an existing name that fits it first |
 | `strayRead.ts` | A stray read: one the analysis could not name, on a record whose other reads agree on a species |
 | `strayReadPass.ts` | The stray-read pass of an analysis run, across one record's reads |
-| `crossReadPasses.ts` | The passes across one record's reads once each is analysed: non-target reads of another family, and the stray read |
+| `crossReadPasses.ts` | The passes across one record's reads once each is analysed: a read with too few BLAST results, non-target reads of another family, and the stray read |
+| `fallbackName.ts` | The second pass at 99% never replaces another species the record already goes by: a person decides |
+| `fewResults.ts` | A read NCBI and MycoBLAST list 20 results or fewer for: not the specimen |
 | `crossReadCase.ts` | The cross-read passes written down as they run, and run again from that alone (`replayCrossReadCase`) |
 | `analysisJobResult.ts` | What an analysis run keeps about each read, which the cross-read passes read and change |
 | `index.ts` | Everything above, from one import |

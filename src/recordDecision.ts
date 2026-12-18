@@ -28,6 +28,7 @@ import { contaminantOnlyOutcome } from "./analysisVerdictGuards";
 import { namesAgree } from "./autovalidationNames";
 import { type RecordNcbiReadinessCheck, ncbiWaitMessage } from "./autovalidationNcbiReadiness";
 import { AUTOVALIDATION_MIN_RIC, evaluateAutovalidationEligibility } from "./autovalidationPushSafety";
+import { RECORD_NAMES_UNREAD_TEXT, namedBySecondPass, otherSpeciesOnRecord, secondPassHoldReason } from "./fallbackName";
 import { MYCOPORTAL_PLATFORM } from "./recordPlatforms";
 import { type PickedFlaggedRead, type ReadPickState, recordHasFlaggedRead, visionPickedFlaggedReadReason } from "./runContaminantTrash";
 import {
@@ -87,6 +88,13 @@ export interface RecordDecisionPorts {
   loadDnaFamily(species: string | null | undefined): Promise<string | null>;
   /** May throw when it can't be read. */
   loadObserverIdentification(): Promise<VisionAgreementObserver | null>;
+  /**
+   * The names the record goes by now, where it lives: iNaturalist's species and
+   * its Provisional Species Name and Species Name Override fields, or Mushroom
+   * Observer's name. Asked only when the second pass at 99% is all that names
+   * the species. Null when they can't be read. May throw; that reads as null.
+   */
+  loadRecordNames(): Promise<string[] | null>;
   /** The stored analyses, by sequence id, for the ones that have one. */
   loadStoredAnalyses(sequenceIds: string[]): Promise<Record<string, Record<string, any>>>;
   /**
@@ -121,7 +129,7 @@ export interface RecordStop {
 /** Every check passed: the species to validate the record as, and how it got there. */
 export interface RecordValidate {
   species: string;
-  /** The sequence the job pushes and cites. */
+  /** The sequence that names the species, which the job cites; it may push another (rankAutovalidationPushCandidates). */
   selectedSequenceId: string;
   eligibleSequenceIds: string[];
   /** The record's sequences that name this species. */
@@ -523,6 +531,37 @@ export async function decideRecord(input: RecordDecisionInput, ports: RecordDeci
           vision: visionDecision ? { ...visionSummary(false)!, line: reason } : undefined,
           visionPending: !visionAnswer,
         };
+      }
+    }
+    // 2026-12-16 (inat:255735966): the second pass at 99% names the nearest species,
+    // which can be the neighbour of the right one. When no read got the name at
+    // 99.5%, it never replaces another species the record already goes by, whatever
+    // the score and whatever Vision says. Not for MyCoPortal, where the DNA species is
+    // written beside MyCoPortal's own name (2026-11-14), nor for an eDNA sample.
+    if (!visionDna.edna && (platform === 'inat' || platform === 'mo')) {
+      const said = withSpecies.map(sr => namedBySecondPass(sr.result));
+      // The pages can post a summary that doesn't say: the stored analysis does.
+      const unsaid = withSpecies.filter((_, i) => said[i] === null).map(sr => String(sr.id));
+      const stored = unsaid.length > 0 && !said.includes(false) ? await ports.loadStoredAnalyses(unsaid) : {};
+      const secondPassOnly = withSpecies.every((sr, i) => (said[i] ?? namedBySecondPass(stored[String(sr.id)])) === true);
+      if (secondPassOnly) {
+        let recordNames: string[] | null = null;
+        try {
+          recordNames = await ports.loadRecordNames();
+        } catch (namesErr: any) {
+          ports.warn(`[AutoValidate] ${key}: could not read the record's current names: ${namesErr?.message ?? namesErr}`);
+        }
+        const others = recordNames ? otherSpeciesOnRecord(visionDna.species!, recordNames) : [];
+        if (!recordNames || others.length > 0) {
+          const reason = recordNames ? secondPassHoldReason(visionDna.species!, others) : RECORD_NAMES_UNREAD_TEXT;
+          ports.info(`[AutoValidate] ${key}: ${reason}`);
+          ports.jobLog(`${key}: HELD, 99% MATCH AGAINST THE RECORD'S NAME — ${reason}`);
+          // Vision answered, and changed nothing here: the DNA's own evidence holds the record.
+          if (visionAnswer) {
+            await ports.recordVisionEvents([{ kind: 'vision_checked_no_effect', sequenceIds: withSpecies.map(sr => String(sr.id)), vision: visionRefOf(visionAnswer) }]);
+          }
+          return { observationId: obsId, platform, action: 'skipped', success: true, error: reason, vision: visionDecision ? { ...visionSummary(false)!, line: reason } : undefined };
+        }
       }
     }
     // How Vision gated the record, recorded now: whatever the steps below do, Vision's part is decided.

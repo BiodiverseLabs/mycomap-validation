@@ -316,6 +316,7 @@ test("name keys match across quoting styles, so a temp code finds its source wel
   assert.equal(runMateNameKey("Mycena sp. 'IN10'"), runMateNameKey('Mycena "sp-IN10"'));
   assert.equal(runMateNameKey("Non-Target: Collybiopsis subnuda"), runMateNameKey("Collybiopsis subnuda"));
   assert.equal(runMateNameKey("No BLAST hits"), null);
+  assert.equal(runMateNameKey("Non-Target: Few BLAST hits"), null);
   assert.equal(runMateNameKey("Fungi"), null);
 });
 

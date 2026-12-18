@@ -43,6 +43,8 @@ type Setup = {
   ports?: Partial<RecordDecisionPorts>;
   vision?: VisionAgreementVision | null;
   observer?: VisionAgreementObserver | null;
+  /** The names the record goes by now; null when they can't be read. */
+  names?: string[] | null;
   noPhotos?: boolean;
 };
 
@@ -73,6 +75,7 @@ async function decide(setup: Setup = {}) {
     recordVisionHold: async (decision, event) => { holds.push({ outcome: decision.outcome, event }); },
     loadDnaFamily: async () => "Polyporaceae",
     loadObserverIdentification: async () => { asked.push("loadObserverIdentification"); return setup.observer ?? null; },
+    loadRecordNames: async () => { asked.push("loadRecordNames"); return setup.names === undefined ? [] : setup.names; },
     loadStoredAnalyses: async () => ({}),
     fetchRic: async (list) => { asked.push(`fetchRic ${list.join(",")}`); return { ok: true, status: 200, rics: [] }; },
     jobLog: (line) => { log.push(line); },
@@ -423,4 +426,96 @@ test("an iNaturalist copy stands for the record only when no own read qualifies"
     ports: { fetchRic: async () => ({ ok: true, status: 200, rics: [{ id: "501", ric: null, possiblySanger: true, platformCopy: true }] }) },
   });
   assert.equal(validateOf(alone.decision).selectedSequenceId, "501");
+});
+
+// ── The second pass at 99% never replaces another species (2026-12-16, inat:255735966) ──
+
+const CA37 = "Entoloma sp. 'CA37'";
+const CA68 = "Entoloma sp. 'CA68'";
+/** Vision sure of the genus, which is what took the 51% over the line. */
+const entolomaVision = () => vision({ species: [{ name: CA37, confidence: 0.22 }], genus: [{ name: "Entoloma", confidence: 0.9862 }] });
+const at99 = (over: Record<string, unknown> = {}) => analysis({ finalSpecies: CA37, finalConfidence: 51, localConsensusThreshold: 99, ...over });
+const at995 = (over: Record<string, unknown> = {}) => analysis({ finalSpecies: CA37, finalConfidence: 51, localConsensusThreshold: 99.5, ...over });
+const entolomaObserver = { name: "Entoloma", source: "observer_identification" as const };
+/** inat:255735966 as the run of 2026-12-12 saw it. */
+const ca68Record = (over: Setup = {}): Setup => ({
+  sequences: { "287055": at99({ finalConfidence: 45 }), "467095": at99(), "473608": at99({ finalConfidence: 42 }) },
+  vision: entolomaVision(), observer: entolomaObserver, names: [CA68], ...over,
+});
+
+test("a species named only at 99% never replaces another species the record goes by, though Vision agrees with the genus", async () => {
+  const { decision, events, holds } = await decide(ca68Record());
+  const result = stopOf(decision);
+  assert.equal(result.action, "skipped");
+  assert.equal(result.success, true);
+  assert.match(result.error ?? "", /"Entoloma sp\. 'CA37'" only at 99%.*already goes by "Entoloma sp\. 'CA68'".*Held for a person/);
+  assert.equal(result.vision?.line, result.error, "the run's result does not say Vision green-checked it");
+  assert.deepEqual(kinds(events), ["vision_checked_no_effect"], "no agreement is recorded as having validated it");
+  assert.deepEqual(holds, [], "it is not Vision that holds it");
+});
+
+test("only the second pass's own threshold counts as the second pass, not any lower number", async () => {
+  const { decision, asked } = await decide(ca68Record({ sequences: { "501": at99({ localConsensusThreshold: 70 }) } }));
+  assert.equal(validateOf(decision).species, CA37);
+  assert.ok(!asked.includes("loadRecordNames"), "no extra read of iNaturalist");
+});
+
+test("the 99% hold stands whatever the score", async () => {
+  const { decision } = await decide(ca68Record({ sequences: { "501": at99({ finalConfidence: 88 }) } }));
+  assert.match(stopOf(decision).error ?? "", /only at 99%/);
+});
+
+test("one sequence named at 99.5% is enough: the record's names are not even read", async () => {
+  const { decision, asked } = await decide(ca68Record({ sequences: { "501": at99(), "502": at995() } }));
+  assert.equal(validateOf(decision).species, CA37);
+  assert.ok(!asked.includes("loadRecordNames"));
+});
+
+test("a 99% match goes on when the record names no species, or one of its names agrees", async () => {
+  for (const names of [[], ["Entoloma"], ["Entolomataceae"], ["Entoloma sect. Entoloma"], [CA37], ['Entoloma "sp-CA37"'], ["Entoloma sinuatum", CA37]]) {
+    const { decision } = await decide(ca68Record({ names }));
+    assert.equal(validateOf(decision).species, CA37, JSON.stringify(names));
+  }
+});
+
+test("a variety and its species are not two species, with or without the rank word", async () => {
+  for (const names of [["Amanita muscaria"], ["Amanita muscaria flavivolvata"]]) {
+    const { decision } = await decide({
+      sequences: { "501": at99({ finalSpecies: "Amanita muscaria var. flavivolvata", finalConfidence: 75 }) },
+      vision: vision({ species: [{ name: "Amanita muscaria", confidence: 0.9 }], genus: [{ name: "Amanita", confidence: 0.99 }] }), names,
+    });
+    validateOf(decision);
+  }
+});
+
+test("when the record's names can't be read, a 99% match writes nothing", async () => {
+  const unread: Setup[] = [{ names: null }, { ports: { loadRecordNames: async () => { throw new Error("iNaturalist is down"); } } }];
+  for (const over of unread) {
+    const { decision } = await decide(ca68Record(over));
+    assert.match(stopOf(decision).error ?? "", /could not be read.*Nothing was written/);
+  }
+});
+
+test("a summary that doesn't say which pass named the species is settled by the stored analysis", async () => {
+  const unsaid = analysis({ finalSpecies: CA37, finalConfidence: 51 });
+  const stored = (row: Record<string, unknown>): Setup => ca68Record({
+    sequences: { "501": unsaid }, ports: { loadStoredAnalyses: async () => ({ "501": row }) },
+  });
+  assert.equal((await decide(stored({ localConsensusThreshold: 99 }))).decision.kind, "stop");
+  assert.equal((await decide(stored({ confidenceBreakdown: { baseReason: "4 validated MycoBLAST specimens at >= 99% identity (halved: secondary threshold)" } }))).decision.kind, "stop");
+  assert.equal((await decide(stored({ localConsensusThreshold: 99.5 }))).decision.kind, "validate");
+  assert.equal((await decide(stored({}))).decision.kind, "validate", "nothing says it was the second pass");
+});
+
+test("Mushroom Observer records are held the same way; a MyCoPortal record keeps its own rule", async () => {
+  assert.equal((await decide(ca68Record({ platform: "mo" }))).decision.kind, "stop");
+  const { decision, asked } = await decide(ca68Record({ platform: "mycoport", sequences: { "501": at99({ finalConfidence: 75 }) } }));
+  assert.equal(decision.kind, "validate");
+  assert.ok(!asked.includes("loadRecordNames"));
+});
+
+test("an eDNA sample has no name of its own to protect: the 99% hold does not apply", async () => {
+  const { decision, asked } = await decide(ca68Record({ sequences: { "501": at99({ finalConfidence: 75, ednaTempCode: "eDNA-OTU-12" }) } }));
+  assert.equal(decision.kind, "validate");
+  assert.ok(!asked.includes("loadRecordNames"));
 });

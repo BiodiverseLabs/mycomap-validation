@@ -242,7 +242,7 @@ test("every refusal from mycomap.org is said in words, and nothing is kept as se
     [401, { error: "Invalid API key" }, /does not know this key.*api-docs.*Nothing was taken/],
     [403, { error: "No contribute grant" }, /cannot send contributions: it has no "contribute" grant, or it is pending, disabled or revoked\. Ask a MycoMap admin to give your key the contribute grant\. mycomap\.org said: "No contribute grant\."/],
     [413, { error: "Too many sequences" }, /too large: at most 500 sequences/],
-    [423, { error: "Contributions are taken only on mycomap.org." }, /^Only mycomap\.org takes contributions: http:\/\/127\.0\.0\.1:\d+ does not \(the dev site and local copies refuse them\)\. Nothing was taken\. Send to https:\/\/mycomap\.org/],
+    [423, { error: "Contributions are taken only on mycomap.org." }, /^Only mycomap\.org takes contributions: http:\/\/127\.0\.0\.1:\d+ does not \(local copies refuse them\)\. Nothing was taken\. Send to https:\/\/mycomap\.org/],
     [429, { error: "Daily limit reached", retryAfter: "2026-11-22T05:00:00Z" }, /^Today's contributions for this key are used up\. Send the rest after 2026-11-22 05:00 UTC: run contribute again/],
     [503, "busy", /could not answer now \(HTTP 503\)\. Nothing was taken\. Try again later/],
   ];

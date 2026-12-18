@@ -43,6 +43,7 @@ function livePorts(over: Partial<RecordDecisionPorts> = {}) {
     recordVisionHold: async (decision) => { seen.push(`recordVisionHold ${decision.outcome}`); },
     loadDnaFamily: async () => "Polyporaceae",
     loadObserverIdentification: async () => null,
+    loadRecordNames: async () => [],
     loadStoredAnalyses: async () => ({}),
     fetchRic: async () => ({ ok: true, status: 200, rics: [] }),
     jobLog: (line) => { seen.push(`jobLog ${line}`); },

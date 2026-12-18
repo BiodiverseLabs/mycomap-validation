@@ -142,6 +142,139 @@ export interface ConfidenceBreakdown {
   envBlastVariantRic: number;
   unculturedPenalty: number;
   unculturedPenaltyReason: string;
+  /** Type specimens (typeConfidenceAdjustment): plus for the name's own type, minus for a closer type of another species. Absent before engine 2.4.0. */
+  typeAdjustment?: number;
+  typeReason?: string;
+  typeMatchType?: TypeScoreKind;
+}
+
+/** A type specimen sequence from a search of the Types database, as the analysis weighs it. */
+export interface TypeEvidenceMatch {
+  /** The species the type belongs to. */
+  name: string;
+  /** Its status, lower case: "holotype", "epitype", "paratype", "type"...; null when not known. */
+  status: string | null;
+  /** The type carries the name (a holotype, epitype, neotype...); a paratype or a "possible type" does not. */
+  bearsName: boolean;
+  source: "ncbi" | "mycomap";
+  /** NCBI accession, or MycoMap sequence id. */
+  ref: string;
+  /** Adjusted identity to the read, percent. */
+  identity: number;
+}
+
+/**
+ * What a search of the Types database says about one species name
+ * (AnalysisPorts.typeEvidence). The caller decides which types are the
+ * species' own (a name moved between genera is still the species).
+ */
+export interface TypeEvidence {
+  /** False when the Types database could not be searched; `note` says why. */
+  searched: boolean;
+  /** The closest type of the species itself: one that bears the name at the naming identity first, else the closest of any status. */
+  own: TypeEvidenceMatch | null;
+  /** The closest name-bearing type of another species at the naming identity or more. */
+  rival: TypeEvidenceMatch | null;
+  /**
+   * The closest name-bearing type of each species at the naming identity or
+   * more, of every species within TYPE_RIVAL_CLOSER_BY of the closest one,
+   * closest first. Two or more entries: the barcode does not tell those
+   * species apart, and the types move nothing. Absent: not known (no tie).
+   */
+  closestNaming?: TypeEvidenceMatch[];
+  note?: string;
+}
+
+export type TypeScoreKind = "own_names" | "own_close" | "rival_closer" | "tied" | "none" | "not_searched";
+
+/** A type that bears the species' own name, at the naming identity (99.5%) or more. */
+export const TYPE_NAMES_BONUS = 25;
+/** A type of the species at 99% or more that does not name it (a paratype, or 99 to 99.5%, where types of two species often tie). */
+export const TYPE_CLOSE_BONUS = 10;
+/** A name-bearing type of another species clearly closer than anything carrying the analysis's name. */
+export const TYPE_RIVAL_PENALTY = 25;
+/** "Clearly closer": more than this many points ahead (the name suggestions' rival window). */
+export const TYPE_RIVAL_CLOSER_BY = 0.1;
+
+const typeStatusWords = (type: TypeEvidenceMatch) => (!type.status || /^type( material)?$/.test(type.status) ? "type specimen" : type.status);
+const typeRefWords = (type: TypeEvidenceMatch) => (type.source === "ncbi" ? type.ref : `MycoMap sequence ${type.ref}`);
+
+/**
+ * How the types move the confidence (Steve, 2026-12-17: "Types need to count
+ * high"). `bestRecordIdentity` is the closest record carrying the analysis's
+ * name, MycoBLAST or NCBI, percent; null when none is known.
+ *
+ *   - name-bearing types of two or more species at 99.5% or more, within 0.1
+ *     points of each other at the top (Steve, 2026-12-17: "no scoring
+ *     adjustment if there are multiple matching holotypes"): nothing either way;
+ *   - else a name-bearing type of another species at 99.5% or more, more than 0.1
+ *     points closer than every type and record of the analysis's name: -25;
+ *   - else a name-bearing type of the species at 99.5% or more: +25;
+ *   - else a type of the species at 99% or more: +10.
+ */
+export function typeConfidenceAdjustment(evidence: TypeEvidence | null | undefined, bestRecordIdentity: number | null): { typeAdjustment: number; typeReason: string; typeMatchType: TypeScoreKind } {
+  if (!evidence) return { typeAdjustment: 0, typeReason: "Types not searched - no adjustment", typeMatchType: "not_searched" };
+  if (!evidence.searched) {
+    return { typeAdjustment: 0, typeReason: `Types not searched${evidence.note ? ` (${evidence.note})` : ""} - no adjustment`, typeMatchType: "not_searched" };
+  }
+  const { own, rival } = evidence;
+  const tied = evidence.closestNaming ?? [];
+  if (tied.length >= 2) {
+    const names = tied.map((type) => `${type.name} (${typeStatusWords(type)}, ${type.identity}%)`);
+    return {
+      typeAdjustment: 0,
+      typeReason: `Types of ${tied.length} species match within ${TYPE_RIVAL_CLOSER_BY} points: ${names.join(", ")} - the barcode does not tell them apart, no adjustment`,
+      typeMatchType: "tied",
+    };
+  }
+  if (rival && bestRecordIdentity !== null) {
+    const ours = Math.max(own?.identity ?? -1, bestRecordIdentity);
+    if (rival.identity - ours > TYPE_RIVAL_CLOSER_BY + 1e-9) {
+      return {
+        typeAdjustment: -TYPE_RIVAL_PENALTY,
+        typeReason: `The ${typeStatusWords(rival)} of ${rival.name} (${typeRefWords(rival)}) matches at ${rival.identity}%, closer than anything of this name (${ours}%) -> -${TYPE_RIVAL_PENALTY}%`,
+        typeMatchType: "rival_closer",
+      };
+    }
+  }
+  if (own && own.bearsName && own.identity >= ADJUSTED_IDENTITY_THRESHOLD) {
+    return {
+      typeAdjustment: TYPE_NAMES_BONUS,
+      typeReason: `The ${typeStatusWords(own)} of ${own.name} (${typeRefWords(own)}) matches at ${own.identity}% -> +${TYPE_NAMES_BONUS}%`,
+      typeMatchType: "own_names",
+    };
+  }
+  if (own && own.identity >= SECONDARY_IDENTITY_THRESHOLD) {
+    return {
+      typeAdjustment: TYPE_CLOSE_BONUS,
+      typeReason: `The ${typeStatusWords(own)} of ${own.name} (${typeRefWords(own)}) matches at ${own.identity}% -> +${TYPE_CLOSE_BONUS}%`,
+      typeMatchType: "own_close",
+    };
+  }
+  return { typeAdjustment: 0, typeReason: `No type of this species at ${SECONDARY_IDENTITY_THRESHOLD}% or more - no adjustment`, typeMatchType: "none" };
+}
+
+/** A breakdown's terms added up, between 0 and 100. */
+export function confidenceTotal(b: Pick<ConfidenceBreakdown, "baseScore" | "ncbiAdjustment" | "familyMismatchPenalty" | "genusMatchBonus" | "speciesMatchBonus" | "ricPenalty" | "nameAgreementPenalty" | "lowIdentityPenalty" | "envBlastReplicationBonus" | "unculturedPenalty" | "typeAdjustment">): number {
+  return Math.max(0, Math.min(100, b.baseScore + b.ncbiAdjustment - b.familyMismatchPenalty + b.genusMatchBonus + b.speciesMatchBonus - b.ricPenalty - b.nameAgreementPenalty - b.lowIdentityPenalty + b.envBlastReplicationBonus - b.unculturedPenalty + (b.typeAdjustment ?? 0)));
+}
+
+/** Agreeing NCBI records add up to this much. */
+export const NCBI_MATCH_MAX = 25;
+/** ...reached at this many records, all of one name (before engine 2.4.0: 14 points, reached at 29 records). */
+export const NCBI_MATCH_FULL_AT = 10;
+
+/**
+ * The points NCBI records that agree with the analysis's name add. All of one
+ * name: 1 record +7, 3 +14, 5 +19, 7 +22, 10 or more +25. Dissent weighs
+ * twice: the points are times the agreeing share squared (37 of 40 +21, 5 of
+ * 10 +6), so unanimous records count high and split ones little.
+ */
+export function ncbiMatchBonus(agreeing: number, withSpecies: number): { points: number; weight: number } {
+  if (withSpecies <= 0 || agreeing <= 0) return { points: 0, weight: 0 };
+  const weight = Math.min(1, Math.log10(withSpecies + 1) / Math.log10(NCBI_MATCH_FULL_AT + 1));
+  const share = agreeing / withSpecies;
+  return { points: Math.round(NCBI_MATCH_MAX * weight * share * share), weight };
 }
 
 export interface AnalysisResult {
@@ -945,8 +1078,12 @@ export function computeConfidenceScore(params: {
   ncbiQualifiedHitCount?: number;
   envBlastReplicationParam?: { replicatingSamples: number; replicatingVariants: number; totalSampleRic: number; totalVariantRic: number };
   isUnculturedOnly?: boolean;
+  /** What the Types database says about localSpecies; absent when it was not asked (eDNA, a replay of an older case). */
+  typeEvidence?: TypeEvidence | null;
+  /** The closest record carrying localSpecies, percent: what a rival type must beat. */
+  bestRecordIdentity?: number | null;
 }): ConfidenceBreakdown {
-  const { validatedHitCount, ncbiConsensusSpecies, ncbiConsensusCount, ncbiTotalWithSpecies, localSpecies, localConsensusCount, localTotalWithSpecies, lowIdentityMatches, familyMismatch, sourceRic, sourceSpeciesName, isOnlySequenceForRecord, isEdna, ncbiQualifiedHitCount, envBlastReplicationParam, isUnculturedOnly } = params;
+  const { validatedHitCount, ncbiConsensusSpecies, ncbiConsensusCount, ncbiTotalWithSpecies, localSpecies, localConsensusCount, localTotalWithSpecies, lowIdentityMatches, familyMismatch, sourceRic, sourceSpeciesName, isOnlySequenceForRecord, isEdna, ncbiQualifiedHitCount, envBlastReplicationParam, isUnculturedOnly, typeEvidence, bestRecordIdentity } = params;
 
   const effectiveHitCount = isEdna ? validatedHitCount + (ncbiQualifiedHitCount || 0) : validatedHitCount;
   let baseScore: number;
@@ -975,8 +1112,9 @@ export function computeConfidenceScore(params: {
     const consensusStrength = ncbiConsensusCount / ncbiTotalWithSpecies;
     if (speciesNamesMatch(ncbiConsensusSpecies, localSpecies)) {
       ncbiMatchType = "match";
-      ncbiAdjustment = Math.round(14 * ncbiWeight * consensusStrength);
-      ncbiReason = `NCBI matches "${localSpecies}" (${ncbiConsensusCount}/${ncbiTotalWithSpecies} records, weight ${(ncbiWeight * 100).toFixed(0)}%) -> +${ncbiAdjustment}%`;
+      const bonus = ncbiMatchBonus(ncbiConsensusCount, ncbiTotalWithSpecies);
+      ncbiAdjustment = bonus.points;
+      ncbiReason = `NCBI matches "${localSpecies}" (${ncbiConsensusCount}/${ncbiTotalWithSpecies} records, weight ${(bonus.weight * 100).toFixed(0)}%) -> +${ncbiAdjustment}%`;
     } else {
       ncbiMatchType = "mismatch";
       ncbiAdjustment = -Math.round(12 * ncbiWeight * consensusStrength);
@@ -1058,6 +1196,9 @@ export function computeConfidenceScore(params: {
     nameAgreementReason = "Name agreement not applicable (no species data)";
   }
 
+  // Before the low-identity cap, which a type's points must not lift a score past.
+  const types = typeConfidenceAdjustment(isEdna ? null : typeEvidence, bestRecordIdentity ?? null);
+
   let lowIdentityPenalty = 0;
   let lowIdentityReason = "";
   let capApplied = false;
@@ -1092,7 +1233,7 @@ export function computeConfidenceScore(params: {
     if (deepOccurrences >= 2) {
       capApplied = true;
       const capValue = Math.max(10, 50 - 5 * (deepOccurrences - 1));
-      const scoreBeforeCap = Math.round(baseScore) + ncbiAdjustment - lowIdentityPenalty;
+      const scoreBeforeCap = Math.round(baseScore) + ncbiAdjustment + Math.max(0, types.typeAdjustment) - lowIdentityPenalty;
       const deepSourceStr = formatSourceBreakdown(deepOccurrences, deepLocalCount, deepNcbiCount);
       if (scoreBeforeCap > capValue) {
         const extraPenalty = scoreBeforeCap - capValue;
@@ -1141,7 +1282,10 @@ export function computeConfidenceScore(params: {
     ? "Uncultured-only penalty: -20% (identification based entirely on uncultured NCBI hits)"
     : "No uncultured penalty (identification includes cultured/named hits)";
 
-  const finalScore = Math.max(0, Math.min(100, Math.round(baseScore) + ncbiAdjustment - familyMismatchPenalty + genusMatchBonus + speciesMatchBonus - ricPenalty - nameAgreementPenalty - lowIdentityPenalty + envBlastReplicationBonus - unculturedPenalty));
+  const finalScore = confidenceTotal({
+    baseScore: Math.round(baseScore), ncbiAdjustment, familyMismatchPenalty, genusMatchBonus, speciesMatchBonus, ricPenalty,
+    nameAgreementPenalty, lowIdentityPenalty, envBlastReplicationBonus, unculturedPenalty, typeAdjustment: types.typeAdjustment,
+  });
 
   return {
     baseScore: Math.round(baseScore),
@@ -1178,6 +1322,7 @@ export function computeConfidenceScore(params: {
     envBlastVariantRic: repl.totalVariantRic,
     unculturedPenalty,
     unculturedPenaltyReason,
+    ...(typeEvidence !== undefined && !isEdna ? types : {}),
   };
 }
 
